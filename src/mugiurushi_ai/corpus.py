@@ -49,6 +49,8 @@ class Source(BaseModel):
     page_url: str | None = None
     license_note: str
     documents: list[Document] = Field(default_factory=list)
+    # この出典を根拠にする注意の観点（alerts.TOPICS のID）。人が文書の内容を確認して記入する。
+    alert_topics: list[str] = Field(default_factory=list)
 
 
 class Catalog(BaseModel):

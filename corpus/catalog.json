@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "照合に使う文書の一覧。題名と取得先は、公開元の掲載ページで確認した日付（checked_on）の情報。版の名称（version）は、取り込んだ文書を人が確認して記入する。取り込んだ本文はリポジトリに入れず、corpus/data/ に取得日とSHA-256とともに保存する。",
+  "note": "照合に使う文書の一覧。題名と取得先は、公開元の掲載ページで確認した日付（checked_on）の情報。版の名称（version）は、取り込んだ文書を人が確認して記入する。取り込んだ本文はリポジトリに入れず、corpus/data/ に取得日とSHA-256とともに保存する。alert_topics は、その出典を根拠にする注意の観点（src/mugiurushi_ai/alerts.py の TOPICS）。",
   "sources": [
     {
       "id": "mhlw-security",
@@ -104,7 +104,8 @@
           "checked_on": "2026-11-05",
           "version": null
         }
-      ]
+      ],
+      "alert_topics": ["medical_device"]
     },
     {
       "id": "owasp-asvs",
@@ -254,6 +255,49 @@
             "ref": "3a31f35346c3f4e90f350395124382fa53af2afe",
             "path": "2025/docs/ja"
           }
+        }
+      ]
+    },
+    {
+      "id": "mhlw-online-care",
+      "title": "オンライン診療の適切な実施に関する指針",
+      "publisher": "厚生労働省",
+      "kind": "medical_practice_regulation",
+      "page_url": "https://www.mhlw.go.jp/stf/index_0024_00004.html",
+      "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
+      "alert_topics": ["medical_practice"],
+      "documents": [
+        {
+          "id": "mhlw-online-care-main",
+          "listed_title": "オンライン診療の適切な実施に関する指針（平成30年3月）（令和８年４月改訂）",
+          "url": "https://www.mhlw.go.jp/content/001685701.pdf",
+          "checked_on": "2026-11-10",
+          "version": null
+        },
+        {
+          "id": "mhlw-online-care-qa",
+          "listed_title": "「オンライン診療の適切な実施に関する指針」に関するＱ＆Ａ",
+          "url": "https://www.mhlw.go.jp/content/001686805.pdf",
+          "checked_on": "2026-11-10",
+          "version": null
+        }
+      ]
+    },
+    {
+      "id": "mhlw-ai-medical-practice",
+      "title": "人工知能（AI）を用いた診断、治療等の支援を行うプログラムの利用と医師法第17条の規定との関係について",
+      "publisher": "厚生労働省",
+      "kind": "medical_practice_regulation",
+      "page_url": "https://www.mhlw.go.jp/stf/shingi2/0000148680_00005.html",
+      "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
+      "alert_topics": ["medical_practice"],
+      "documents": [
+        {
+          "id": "mhlw-ai-medical-practice-notice",
+          "listed_title": "人工知能（AI）を用いた診断、治療等の支援を行うプログラムの利用と医師法第17条の規定との関係について（課長通知）（第4回 保健医療分野AI開発加速コンソーシアムの資料として掲載）",
+          "url": "https://www.mhlw.go.jp/content/10601000/000468150.pdf",
+          "checked_on": "2026-11-10",
+          "version": null
         }
       ]
     }

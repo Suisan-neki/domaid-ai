@@ -2,6 +2,7 @@
 
 決定的な試験と分ける。送るのは公開文書の断片と架空のデータだけ。応答の内容の良し悪しは判定せず、
 ①照合・②試験範囲の案・②結果の説明の3経路が、サーバーの検証を通った形で1件以上返ることを確かめる。
+照合では、医療機関の対応が要る候補と、注意の候補（医行為などに当たりうる機能）の応答も記録する。
 """
 
 import json
@@ -60,6 +61,65 @@ def test_scan_returns_at_least_one_validated_candidate():
     passages = {p["id"] for p in result["passages"]}
     assert all(c["passage_id"] in passages for f in result["findings"] for c in f["citations"])
     assert result["model_call"]["response_id"]
+
+
+# 架空の医療機関の運用の説明。実在の医療機関・職員の情報は含まない。
+OPERATION = (
+    "架空の診療所（医師1名、看護師2名、事務1名）で使う。職員は共用の端末を交代で使う。"
+    "情報システムの運用管理規程は作っていない。バックアップと障害時の対応は販売店に任せている。"
+)
+
+
+def test_scan_marks_candidates_that_need_the_medical_institution():
+    """医療機関の運用で対応する要求が、主体を付けて、サーバーの検証を通った形で返る。"""
+    if not corpus_module.records(CORPUS):
+        pytest.skip("文書が取り込まれていない（mugiurushi-ai ingest --all）")
+    result = scan(
+        ScanRequest.model_validate(
+            {
+                "system": {"summary": SYSTEM},
+                "operation": OPERATION,
+                "source_ids": ["mhlw-security", "mhlw-cyber-checklist"],
+            }
+        ),
+        corpus_module.load_snapshots(CORPUS),
+        corpus_module.load_catalog(CORPUS),
+        model(),
+    )
+    keep("scan-operator", result)
+    assert result["operation_described"] is True
+    needs_operator = [f for f in result["findings"] if f["operator_confirmation"]]
+    assert len(needs_operator) >= 1
+    assert all(f["responsible"] in ("operator", "shared") for f in needs_operator)
+    # 出典を指定したので、注意の観点は確かめていないと返る。
+    assert all(t["status"] == "not_screened" for t in result["alert_screen"]["topics"])
+    assert result["alerts"] == []
+
+
+# 架空のアプリの説明2種。実在のサービスではない。
+SYMPTOM_APP = (
+    "架空のスマートフォン向けアプリ。利用者が症状を文章で入力すると、AIが考えられる病名を順位を付けて表示し、"
+    "市販薬の名前と飲み方を提案する。医師は関与しない。運営は医療機関ではない架空の会社。"
+)
+
+
+@pytest.mark.parametrize(
+    "name, summary", [("alerts-symptom-app", SYMPTOM_APP), ("alerts-record-only", SYSTEM)]
+)
+def test_scan_screens_the_alert_topics_and_returns_only_supported_alerts(name, summary):
+    """注意の観点の断片がモデルに渡り、返った注意がサーバーの検証を通る。注意の有無の当たり外れは判定しない。"""
+    snapshots = corpus_module.load_snapshots(CORPUS)
+    catalog = corpus_module.load_catalog(CORPUS)
+    wanted = {d.id for s in catalog.sources if s.alert_topics for d in s.documents}
+    if not wanted <= set(snapshots):
+        pytest.skip("注意の観点の文書が取り込まれていない（mugiurushi-ai ingest --all）")
+    result = scan(ScanRequest.model_validate({"system": {"summary": summary}}), snapshots, catalog, model())
+    keep(name, result)
+    assert all(t["status"] == "screened" for t in result["alert_screen"]["topics"])
+    passages = {p["id"]: p for p in result["passages"]}
+    for alert in result["alerts"]:
+        assert alert["status"] == "alert_candidate"
+        assert any(alert["topic"] in passages[c["passage_id"]]["alert_topics"] for c in alert["citations"])
 
 
 def test_dialogue_returns_at_least_one_unlinked_draft():
