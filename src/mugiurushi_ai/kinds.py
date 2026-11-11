@@ -1,7 +1,9 @@
 """麦漆の観測の種類（mugiurushi の src/coverage.rs の ObservationKind と support）。
 
 AIの試験範囲の案は、この一覧の種類だけを使う。麦漆側でも登録時に検査する。
-写した元: Suisan-neki/mugiurushi main（e3a4201）の src/coverage.rs。
+写した元: Suisan-neki/mugiurushi の src/coverage.rs。麦漆の側が一覧を tests/contract/agent/observation-kinds.json に
+書き出し、同じファイルをこのリポジトリの tests/contract/mugiurushi/ に置く。名前と扱いがそのファイルと
+一致することを tests/test_contract.py で確かめる。
 """
 
 from __future__ import annotations
@@ -26,6 +28,10 @@ OBSERVATION_KINDS: dict[str, str] = {
     "server_http": JUDGED,
     "database_rows": JUDGED,
     "database_relation": JUDGED,
+    "browser_attribute": JUDGED,
+    "browser_header": JUDGED,
+    "screen_structure": RECORDED_ONLY,
+    "http_exchanges": RECORDED_ONLY,
     "program_observation": JUDGED,
     "reported_observation": JUDGED,
     "traffic_summary": RECORDED_ONLY,
