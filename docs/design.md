@@ -31,7 +31,7 @@
 | `POST /v1/dialogue/turn` | `system`、`concern`、`messages`、`current_aspects` | `reply`、`questions`、`aspects[{aspect{id,text,origin,observation,trial_checks:[]}, support, rationale, unknowns}]`、`out_of_scope`、`status:"draft"` |
 | `POST /v1/results/explain` | 麦漆の `check_text`・`verdict`・`verification_passed`・`coverage` | 麦漆の判定と状態をそのまま、部分ごとの `explanation`、`next_steps` |
 
-`aspects[].aspect` は麦漆の `set_aspects` にそのまま渡せる形にした。観測の種類の一覧は麦漆の `src/coverage.rs`（main `e3a4201`）から写した（`src/mugiurushi_ai/kinds.py`）。
+`aspects[].aspect` は麦漆の `set_aspects` にそのまま渡せる形にした。観測の種類の一覧は麦漆の `src/coverage.rs` から写した（`src/mugiurushi_ai/kinds.py`）。麦漆 main `ad4148c` の22種類と、それぞれを麦漆がどこまで扱えるか（判定・記録のみ・推定・観測できない）が一致することを、2026-11-16に確かめた。
 
 `sources` は、指定した出典（指定がなければ一覧のすべて）ごとの状態をサーバーが返す：`not_in_catalog`（一覧にない）・`not_ingested`（取り込まれていない）・`not_selected`（取り込み済みだが、モデルに渡していない。`matched_passages` が1以上なら渡す件数に選ばれなかった（出典ごとに最上位の1件を先に選び、残りを全体の順位で埋める。出典の数が `max_passages`（既定20）より多い場合に起きる）、0なら説明と語が重なる断片が無かった。どちらも、その出典に該当する要求が無いことは示さない）・`used`（断片をモデルに渡した）。モデルの `not_covered` には任せない。
 
@@ -44,6 +44,7 @@
 ## 送るデータ
 
 - OpenAIへ送るのは、公開文書の断片、開発者が書いたシステムの説明・コードの抜粋、麦漆の結果のうち確認項目の文と部分ごとの状態・説明だけ。
+- 非公開のリポジトリのコードの抜粋は、利用者が送ることを選び、麦漆の送る前の確認で内容と SHA-256 を確かめた場合だけ送る。本人の判断（2026-11-16）：「非公開のリポジトリもユーザーがリクエストしてきてるならできたほうがいい」。このサービスは受け取ったコードが公開か非公開かを区別できないので、確認は麦漆が行う。送ったコードは、`store=False` でも不正利用の監視のためのログなどとして OpenAI 側に残りうる（下の項目）。認証情報を含むファイル（`.env` など）は送らない。
 - 接続の試験とデモは架空のデータだけで行う。実患者の情報・生のログ・認証情報は送らない。麦漆から呼ぶときも、実行記録の生ログや画面写真、試験用の認証情報は送らない。
 - 応答は `store=False` で送る。これは Responses の応答を OpenAI 側に保存させない設定で、不正利用の監視のためのログなど、ほかの保存を止めるものではない（[OpenAIのデータの扱い](https://developers.openai.com/api/docs/guides/your-data)）。
 - モデルの接続先・APIキー・共有トークンは運営者がサーバー側で設定する。麦漆の画面から入力させない。

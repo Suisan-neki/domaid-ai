@@ -1,7 +1,7 @@
 """麦漆の観測の種類（mugiurushi の src/coverage.rs の ObservationKind と support）。
 
 AIの試験範囲の案は、この一覧の種類だけを使う。麦漆側でも登録時に検査する。
-写した元: Suisan-neki/mugiurushi main（e3a4201）の src/coverage.rs。
+写した元: Suisan-neki/mugiurushi の src/coverage.rs。main（ad4148c）と一致することを 2026-11-16 に確かめた。
 """
 
 from __future__ import annotations
