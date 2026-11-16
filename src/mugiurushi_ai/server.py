@@ -17,6 +17,7 @@ from . import corpus as corpus_module
 from .dialogue import DialogueError, ExplainRequest, TurnRequest, explain, turn
 from .flow import AskRequest, FlowError, PlanRequest, ask, plan
 from .llm import Model, ModelError
+from .patents import CompareRequest, PatentError, compare
 from .scan import ScanError, ScanRequest, scan
 
 MAX_BODY = 1024 * 1024
@@ -128,6 +129,15 @@ def create_app(*, token: str, corpus: Path, model: Model | None, model_note: str
         try:
             return plan(body, model)
         except (FlowError, ModelError) as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @app.post("/v1/patents/compare", dependencies=[Depends(authorized)])
+    def patents_endpoint(body: CompareRequest, model: Model = Depends(require_model)):
+        try:
+            return compare(
+                body, corpus_module.load_snapshots(corpus), corpus_module.load_catalog(corpus), model
+            )
+        except (PatentError, ScanError, ModelError) as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.post("/v1/dialogue/turn", dependencies=[Depends(authorized)])

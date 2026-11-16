@@ -2,6 +2,10 @@
 
 取り込みは公開元（またはローカルのファイル）から行い、取得日・SHA-256・ページを記録する。
 版の名称は取り込んだ文書を人が確認して記入し、ここでは推測しない。
+
+法令は e-Gov 法令API から条ごとに取り込む。特許公報は、人が入手したファイルを運営者が取り込み、
+請求項ごとの断片にする。特許公報の一覧（local-catalog.json）は取り込んだ本文と同じく corpus/data/ に置き、
+リポジトリには入れない。
 """
 
 from __future__ import annotations
@@ -31,11 +35,18 @@ class GitLocation(BaseModel):
     path: str
 
 
+class EgovLocation(BaseModel):
+    """e-Gov 法令API の法令ID（例: 医師法は 323AC0000000201）。"""
+
+    law_id: str = Field(pattern=r"^[0-9A-Za-z]{10,40}$")
+
+
 class Document(BaseModel):
     id: str
     listed_title: str
     url: str | None = None
     git: GitLocation | None = None
+    egov: EgovLocation | None = None
     checked_on: str
     version: str | None = None
     fetch_note: str | None = None
@@ -51,6 +62,8 @@ class Source(BaseModel):
     documents: list[Document] = Field(default_factory=list)
     # この出典を根拠にする注意の観点（alerts.TOPICS のID）。人が文書の内容を確認して記入する。
     alert_topics: list[str] = Field(default_factory=list)
+    # 特許公報（kind が patent_publication）の公報番号。人が入力した値で、ここでは検証しない。
+    patent_number: str | None = None
 
 
 class Catalog(BaseModel):
@@ -66,8 +79,21 @@ class Catalog(BaseModel):
         raise KeyError(f"一覧にない文書です: {document_id}")
 
 
+LOCAL_CATALOG = "local-catalog.json"
+PATENT_KIND = "patent_publication"
+
+
 def load_catalog(corpus: Path) -> Catalog:
-    return Catalog.model_validate_json((corpus / "catalog.json").read_text(encoding="utf-8"))
+    """リポジトリの一覧に、運営者が取り込んだ特許公報の一覧（corpus/data/local-catalog.json）を足す。"""
+    catalog = Catalog.model_validate_json((corpus / "catalog.json").read_text(encoding="utf-8"))
+    local = corpus / "data" / LOCAL_CATALOG
+    if local.exists():
+        extra = [Source.model_validate(s) for s in json.loads(local.read_text(encoding="utf-8"))["sources"]]
+        known = {s.id for s in catalog.sources}
+        if any(s.id in known for s in extra):
+            raise ValueError(f"{local} に、リポジトリの一覧と同じIDの出典があります")
+        catalog = catalog.model_copy(update={"sources": [*catalog.sources, *extra]})
+    return catalog
 
 
 @dataclass(frozen=True)
@@ -192,7 +218,8 @@ def ingest(corpus: Path, document_id: str, file: Path | None = None) -> IngestRe
     pages: list[tuple[str, str]]
     if file is not None:
         data = file.read_bytes()
-        origin = f"file:{file.name}（運営者が取得したファイル。取得元: {document.url or document.git}）"
+        where = document.url or document.git or (document.egov and f"e-Gov {document.egov.law_id}")
+        origin = f"file:{file.name}（運営者が取得したファイル。取得元: {where or '記録していない'}）"
         pages = _pages_of(file.name, data)
     elif document.url:
         data = fetch_url(document.url)
@@ -203,13 +230,25 @@ def ingest(corpus: Path, document_id: str, file: Path | None = None) -> IngestRe
         data = json.dumps(files, ensure_ascii=False).encode()
         origin = f"{document.git.repository}@{document.git.ref}:{document.git.path}"
         pages = files
+    elif document.egov:
+        url = f"{EGOV_LAW_DATA}/{document.egov.law_id}"
+        data = fetch_url(url)
+        revision, pages = egov_articles(data)
+        origin = f"{url}（e-Gov の改正の版のID: {revision}）"
     else:
         raise ValueError(f"取得先のない文書です: {document_id}")
-    chunks = [
-        Chunk(f"{document.id}:p{page}:{n}", source.id, document.id, page, text)
-        for page, page_text in pages
-        for n, text in enumerate(split(page_text), start=1)
-    ]
+    if source.kind == PATENT_KIND:
+        # 請求項は分けずに一つの断片にする（構成要件を請求項の本文と照らすため）。
+        pages = patent_claims(pages)
+        chunks = [
+            Chunk(f"{document.id}:p{page}:1", source.id, document.id, page, text) for page, text in pages
+        ]
+    else:
+        chunks = [
+            Chunk(f"{document.id}:p{page}:{n}", source.id, document.id, page, text)
+            for page, page_text in pages
+            for n, text in enumerate(split(page_text), start=1)
+        ]
     first = next((t for _, t in pages if t.strip()), "")
     record = IngestRecord(
         document_id=document.id,
@@ -240,6 +279,139 @@ def ingest(corpus: Path, document_id: str, file: Path | None = None) -> IngestRe
     finally:
         temporary.unlink(missing_ok=True)
     return record
+
+
+EGOV_LAW_DATA = "https://laws.e-gov.go.jp/api/2/law_data"
+
+
+def egov_articles(data: bytes) -> tuple[str, list[tuple[str, str]]]:
+    """e-Gov 法令API（v2 の law_data）の応答から、本則の条を（条の見出し、本文）で返す。附則は含めない。
+
+    返す一つ目の値は、応答の revision_info.law_revision_id（e-Gov が付けた改正の版のID）。
+    """
+    try:
+        body = json.loads(data)
+        revision = body["revision_info"]["law_revision_id"]
+        root = body["law_full_text"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError("e-Gov 法令API の応答の形ではありません") from error
+
+    def find(node, tag):
+        if isinstance(node, dict):
+            if node.get("tag") == tag:
+                yield node
+                return
+            for child in node.get("children", []):
+                yield from find(child, tag)
+
+    def text(node) -> str:
+        if isinstance(node, str):
+            return node
+        # ルビ（Rt。傍点の「ヽ」など）は読みの補助で、条文の文字ではないため除く。
+        if node.get("tag") == "Rt":
+            return ""
+        return "".join(text(c) for c in node.get("children", []))
+
+    articles = []
+    for main in find(root, "MainProvision"):
+        for article in find(main, "Article"):
+            parts = [c for c in article.get("children", []) if isinstance(c, dict)]
+            title = next((text(c) for c in parts if c.get("tag") == "ArticleTitle"), "").strip()
+            lines = [text(c).strip() for c in parts if c.get("tag") != "ArticleTitle"]
+            if title:
+                articles.append((title, "\n".join([title, *filter(None, lines)])))
+    if not articles:
+        raise ValueError("e-Gov 法令API の応答に、本則の条がありません")
+    return revision, articles
+
+
+_CLAIM = re.compile(r"【請求項\s*([0-9０-９]+)\s*】")
+# 特許請求の範囲の後に続く項目。最後の請求項はここで終える。
+_AFTER_CLAIMS = re.compile(
+    r"【(?:書類名|発明の詳細な説明|発明の名称|技術分野|背景技術|図面の簡単な説明|要約)】"
+)
+
+
+def patent_claims(pages: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """公報の本文から請求項を（「請求項N」、本文）で返す。請求項が無ければ失敗する。
+
+    「【請求項N】」の見出しで分ける。PDFの頁の上下にある公報番号などの文字は、請求項の本文に混ざることがある。
+    """
+    whole = normalize("\n".join(t for _, t in pages))
+    marks = list(_CLAIM.finditer(whole))
+    claims = []
+    for i, mark in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(whole)
+        body = whole[mark.end() : end]
+        stop = _AFTER_CLAIMS.search(body)
+        if stop:
+            body = body[: stop.start()]
+        body = re.sub(r"\s+", " ", body).strip()
+        number = int(mark.group(1).translate(str.maketrans("０１２３４５６７８９", "0123456789")))
+        if body:
+            claims.append((f"請求項{number}", body))
+    if not claims:
+        raise ValueError("公報の本文に「【請求項N】」の見出しが見つかりません")
+    if len({page for page, _ in claims}) != len(claims):
+        raise ValueError("同じ番号の請求項が複数あります（別の公報が混ざっていないか確認してください）")
+    return claims
+
+
+def patent_document_id(number: str) -> str:
+    """公報番号から文書IDを作る（英数字以外を除く）。"""
+    slug = re.sub(r"[^0-9A-Za-z]", "", number.translate(str.maketrans("０１２３４５６７８９", "0123456789")))
+    if not slug:
+        raise ValueError(f"公報番号から文書IDを作れません: {number}")
+    return f"patent-{slug.lower()}"
+
+
+def ingest_patent(corpus: Path, number: str, file: Path) -> IngestRecord:
+    """人が入手した特許公報のファイルを取り込む。公報番号は人が入力した値で、本文と照らしては確かめない。
+
+    請求項を読み取れることを確かめてから、運営者の一覧（corpus/data/local-catalog.json）に公報を加える。
+    """
+    patent_claims(_pages_of(file.name, file.read_bytes()))
+    document_id = patent_document_id(number)
+    source_id = document_id
+    local = corpus / "data" / LOCAL_CATALOG
+    local.parent.mkdir(parents=True, exist_ok=True)
+    sources = json.loads(local.read_text(encoding="utf-8"))["sources"] if local.exists() else []
+    entry = Source(
+        id=source_id,
+        title=f"特許公報 {number}",
+        publisher="特許庁（人が入手した公報のファイル）",
+        kind=PATENT_KIND,
+        license_note=(
+            "公報の特許請求の範囲・明細書などは、通常、出願人等が著作権を持つ。本文はリポジトリに入れず、再配布しない。"
+        ),
+        patent_number=number,
+        documents=[
+            Document(
+                id=document_id,
+                listed_title=f"{number}（運営者が取り込んだファイル。題名と公報の種別は人が確認する）",
+                checked_on=datetime.now(UTC).date().isoformat(),
+            )
+        ],
+    )
+    sources = [s for s in sources if s["id"] != source_id] + [entry.model_dump()]
+    if source_id in {
+        s.id for s in Catalog.model_validate_json((corpus / "catalog.json").read_text("utf-8")).sources
+    }:
+        raise ValueError(f"リポジトリの一覧と同じIDです: {source_id}")
+    _write_atomic(local, json.dumps({"sources": sources}, ensure_ascii=False, indent=2))
+    return ingest(corpus, document_id, file)
+
+
+def _write_atomic(path: Path, content: str) -> None:
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+    ) as f:
+        temporary = Path(f.name)
+    try:
+        temporary.write_text(content, encoding="utf-8")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _pages_of(name: str, data: bytes) -> list[tuple[str, str]]:

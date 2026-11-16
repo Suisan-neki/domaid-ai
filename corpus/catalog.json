@@ -300,6 +300,26 @@
           "version": null
         }
       ]
+    },
+    {
+      "id": "egov-ishiho",
+      "title": "医師法",
+      "publisher": "e-Gov 法令検索（デジタル庁）",
+      "kind": "law",
+      "page_url": "https://laws.e-gov.go.jp/law/323AC0000000201",
+      "license_note": "法令の条文は著作権の目的とならない（著作権法第13条）。e-Gov 法令API の利用条件は公開元による。",
+      "alert_topics": ["medical_practice"],
+      "documents": [
+        {
+          "id": "egov-ishiho-law",
+          "listed_title": "医師法（昭和二十三年法律第二百一号）。e-Gov 法令API の本則（施行中の版）",
+          "egov": {
+            "law_id": "323AC0000000201"
+          },
+          "checked_on": "2026-11-16",
+          "version": null
+        }
+      ]
     }
   ]
 }

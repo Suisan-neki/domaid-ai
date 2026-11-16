@@ -169,3 +169,36 @@ def test_explain_returns_one_explanation_per_aspect_and_keeps_statuses():
     assert [a["status"] for a in result["aspects"]] == ["observed", "unsupported"]
     assert all(a["explanation"] for a in result["aspects"])
     assert result["verification_passed"] is False
+
+
+# 架空の特許公報（実在の特許ではない）。
+FICTIONAL_GAZETTE = """【書類名】特許請求の範囲
+【請求項１】
+利用者が入力した症状を受け付ける受付部と、前記症状から疾患の候補を順位付けて表示する表示部と、を備える架空の支援装置。
+【請求項２】
+前記表示部は、市販薬の名称と服用の方法を併せて表示する、請求項１に記載の架空の支援装置。
+【請求項３】
+利用者の脈拍を測定する測定部を更に備える、請求項１に記載の架空の支援装置。
+"""
+
+
+def test_patent_claims_are_mapped_and_pass_the_server_checks(corpus, tmp_path):
+    """架空の公報と架空のアプリの説明で、構成要件の対応の候補がサーバーの検証を通って返る。当たり外れは判定しない。"""
+    from mugiurushi_ai.patents import CompareRequest, compare
+
+    gazette = tmp_path / "gazette.txt"
+    gazette.write_text(FICTIONAL_GAZETTE, encoding="utf-8")
+    record = corpus_module.ingest_patent(corpus, "特許第0000001号（架空）", gazette)
+    result = compare(
+        CompareRequest.model_validate(
+            {"system": {"summary": SYMPTOM_APP}, "patent_ids": [record.document_id]}
+        ),
+        corpus_module.load_snapshots(corpus),
+        corpus_module.load_catalog(corpus),
+        model(),
+    )
+    keep("patents", result)
+    assert len(result["claims"]) >= 1
+    for claim in result["claims"]:
+        assert claim["summary"] in ("all_elements_candidates", "element_not_found", "unclear")
+        assert claim["citation"]["sha256"] == record.sha256

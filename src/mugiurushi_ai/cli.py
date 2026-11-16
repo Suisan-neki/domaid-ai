@@ -23,6 +23,12 @@ def main(argv: list[str] | None = None) -> int:
         "--all", action="store_true", help="一覧のすべての文書（取得できないものは理由を出して飛ばす）"
     )
     ingest.add_argument("--file", type=Path, help="運営者が取得したファイルから取り込む")
+    patent = sub.add_parser(
+        "ingest-patent",
+        help="人が入手した特許公報のファイルを、請求項ごとに取り込む（一覧はリポジトリに入れない）",
+    )
+    patent.add_argument("number", help="公報番号（例: 特許第1234567号）。人が公報を見て入力する")
+    patent.add_argument("--file", type=Path, required=True, help="公報のPDFかテキスト")
     serve = sub.add_parser("serve", help="HTTP APIを起動する")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8787)
@@ -57,6 +63,15 @@ def main(argv: list[str] | None = None) -> int:
                 failed += 1
                 print(f"{document_id}: 取り込めません: {error}", file=sys.stderr)
         return 1 if failed else 0
+
+    if args.command == "ingest-patent":
+        try:
+            record = corpus_module.ingest_patent(corpus, args.number, args.file)
+        except (OSError, ValueError) as error:
+            print(f"{args.number}: 取り込めません: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(asdict(record), ensure_ascii=False))
+        return 0
 
     if args.command == "serve":
         import uvicorn

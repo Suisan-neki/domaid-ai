@@ -26,7 +26,7 @@ def test_catalog_lists_only_documents_and_never_fills_versions(tmp_path):
     assert len(ids) == len(set(ids))
     # 版は取り込んだ文書を人が確認して記入する。一覧の時点では空。
     assert all(d.version is None for s in catalog.sources for d in s.documents)
-    assert all(d.url or d.git for s in catalog.sources for d in s.documents)
+    assert all(d.url or d.git or d.egov for s in catalog.sources for d in s.documents)
 
 
 def test_split_keeps_each_part_within_the_limit():
