@@ -73,6 +73,7 @@ def test_invalid_model_output_is_a_bad_gateway_not_a_result(corpus):
                 "system_refs": [],
                 "verification": {"method": "container_log", "how": "x"},
                 "unknowns": [],
+                "responsible": "developer",
             }
         ],
         "not_covered": [],

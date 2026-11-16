@@ -29,6 +29,7 @@ def finding(**over):
         "system_refs": ["docker/production/docker-compose.yml:1"],
         "verification": {"method": "container_log", "how": "保存の操作後にログに試験値が無いことを確かめる"},
         "unknowns": ["ログの閲覧者の範囲"],
+        "responsible": "developer",
     }
     item.update(over)
     return item
@@ -60,11 +61,77 @@ def test_citations_are_filled_from_the_ingest_record_not_by_the_model(corpus):
         {"verification": {"method": "compliance_certified", "how": "x"}},  # 一覧にない方法
         {"relevance": "compliant"},
         {"requirement": " "},
+        {"responsible": "hospital"},  # 一覧にない主体
+        {"responsible": None},
     ],
 )
 def test_responses_with_unsupported_claims_are_not_returned(corpus, bad):
     with pytest.raises(ScanError):
         run(corpus, {"findings": [finding(**bad)], "not_covered": []})
+
+
+@pytest.mark.parametrize(
+    "responsible, needs_operator",
+    [("developer", False), ("operator", True), ("shared", True), ("unclear", False)],
+)
+def test_candidates_that_need_the_medical_institution_are_marked_by_a_fixed_rule(
+    corpus, responsible, needs_operator
+):
+    """医療機関の対応が要るかは、モデルではなく responsible からの決まった規則で付ける。"""
+    result, model = run(corpus, {"findings": [finding(responsible=responsible)], "not_covered": []})
+    f = result["findings"][0]
+    assert (
+        f["responsible"] == responsible
+        and f["responsible_label"] == result["responsible_labels"][responsible]
+    )
+    assert f["operator_confirmation"] is needs_operator
+    assert (f["operator_confirmation_note"] is not None) is needs_operator
+    if needs_operator:
+        assert "未確認のまま残る" in f["operator_confirmation_note"]
+        # 麦漆で判定できる方法でも、医療機関が対応する部分は残る。試験できるかどうかの値は変えない。
+        assert f["verification"]["executable_check"] is True
+    assert result["responsibility"] == {
+        r: int(r == responsible) for r in ("developer", "operator", "shared", "unclear")
+    }
+    assert "responsible" in model.calls[0]["schema"]["properties"]["findings"]["items"]["required"]
+    assert "AIの推定" in result["limits"]
+
+
+def test_the_operation_description_is_used_for_search_and_passed_to_the_model(corpus):
+    """医療機関の運用の説明だけが文書と重なる場合も、断片を選んでモデルに渡す。"""
+    request = {"system": {"summary": "zzzz"}, "operation": "アクセスログは事務長だけが閲覧する。"}
+    model = FakeModel({"findings": [finding(system_refs=[], responsible="operator")], "not_covered": []})
+    result = scan(
+        ScanRequest.model_validate(request),
+        corpus_module.load_snapshots(corpus),
+        corpus_module.load_catalog(corpus),
+        model,
+    )
+    assert model.calls[0]["payload"]["operation"] == "アクセスログは事務長だけが閲覧する。"
+    assert result["operation_described"] is True and "運用の説明を受け取っていない" not in result["limits"]
+    assert result["findings"][0]["operator_confirmation"] is True
+
+
+@pytest.mark.parametrize("operation", [None, "", "  \n"])
+def test_without_an_operation_description_the_response_says_so(corpus, operation):
+    request = ScanRequest.model_validate({"system": SYSTEM, "operation": operation})
+    assert request.operation is None
+    model = FakeModel({"findings": [finding()], "not_covered": []})
+    result = scan(request, corpus_module.load_snapshots(corpus), corpus_module.load_catalog(corpus), model)
+    assert model.calls[0]["payload"]["operation"] is None
+    assert result["operation_described"] is False and "運用の説明を受け取っていない" in result["limits"]
+
+
+@pytest.mark.parametrize("audience", ["patient", None])
+def test_questions_must_say_who_is_asked(corpus, audience):
+    question = {
+        "text": "運用管理規程はありますか",
+        "why": "x",
+        "options": ["ある", "ない"],
+        "audience": audience,
+    }
+    with pytest.raises(ScanError):
+        run(corpus, {"findings": [finding()], "not_covered": [], "questions": [question]})
 
 
 def test_without_matching_passages_the_model_is_not_called(tmp_path, corpus):

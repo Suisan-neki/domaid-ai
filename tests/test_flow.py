@@ -30,6 +30,7 @@ def test_scan_returns_hearing_questions_and_rule_based_priority(corpus):
                     "verification": {"method": "container_log", "how": "ログを読む"},
                     "unknowns": [],
                     "patient_data": True,
+                    "responsible": "developer",
                 }
             ],
             "not_covered": [],
@@ -38,6 +39,7 @@ def test_scan_returns_hearing_questions_and_rule_based_priority(corpus):
                     "text": "職員ごとに担当患者は決まっていますか",
                     "why": "閲覧範囲の試験に使う",
                     "options": ["はい", "いいえ"],
+                    "audience": "operator",
                 }
             ],
         }
@@ -54,6 +56,8 @@ def test_scan_returns_hearing_questions_and_rule_based_priority(corpus):
             "text": "職員ごとに担当患者は決まっていますか",
             "why": "閲覧範囲の試験に使う",
             "options": ["はい", "いいえ"],
+            "audience": "operator",
+            "audience_label": "導入先の医療機関に尋ねる",
         }
     ]
     assert model.calls[0]["payload"]["answers"] == [{"question": "院外から使いますか", "answer": "院内だけ"}]
