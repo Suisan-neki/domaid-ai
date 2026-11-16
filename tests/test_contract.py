@@ -315,3 +315,66 @@ def test_the_question_endpoint_refuses_screens_instead_of_passing_them_without_i
     )
     assert response.status_code == 200, response.text
     assert model.calls[0]["payload"]["system"] == plain
+
+
+def test_investigation_rounds_sent_by_mugiurushi_reach_the_model_and_cited_lines_are_checked(login_corpus):
+    """麦漆が実際に送った往復の本文（1回目と2回目）を受け付け、2回目の資料の行を根拠にした懸念を返す。"""
+    from mugiurushi_ai.investigate import INSTRUCTIONS as INVESTIGATE_INSTRUCTIONS
+
+    first = contract("investigate-first-round.json")
+    assert first["material"] == [] and first["operation"] == "患者の新規登録"
+    response, model = post(
+        login_corpus,
+        "/v1/investigate",
+        first,
+        {
+            "done": False,
+            "requests": [
+                {
+                    "kind": "search",
+                    "query": "national_id",
+                    "ignore_case": False,
+                    "prefix": None,
+                    "path": None,
+                    "start": None,
+                    "end": None,
+                    "why": "値の行き先を探す",
+                }
+            ],
+            "concerns": [],
+            "questions": [],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["requests"][0]["query"] == "national_id"
+    assert model.calls[0]["instructions"] == INVESTIGATE_INSTRUCTIONS
+
+    second = contract("investigate-second-round.json")
+    read = next(m for m in second["material"] if m["kind"] == "read")
+    concern = {
+        "estimate": "保存の処理が国民識別番号をログに出す",
+        "evidence": [{"path": read["path"], "start": 2, "end": 2}],
+        "concern": "識別番号がログに平文で残る",
+        "basis": "repository",
+        "check": {"by": "run", "detail": "架空の番号で登録してログを読む", "observation": "container_log"},
+    }
+    response, model = post(
+        login_corpus,
+        "/v1/investigate",
+        second,
+        {"done": True, "requests": [], "concerns": [concern], "questions": []},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["concerns"][0]["evidence"] == [{"path": read["path"], "start": 2, "end": 2}]
+    # 送らないファイルは、理由だけが資料に入っている。中身は麦漆が送っていない。
+    refused = [m for m in model.calls[0]["payload"]["material"] if m["kind"] == "refused"]
+    assert refused and all("送らない" in m["reason"] for m in refused)
+    # 返していない行を根拠にした懸念は、受け取らない。
+    outside = {**concern, "evidence": [{"path": read["path"], "start": 1, "end": read["total_lines"] + 1}]}
+    response, _ = post(
+        login_corpus,
+        "/v1/investigate",
+        second,
+        {"done": True, "requests": [], "concerns": [outside], "questions": []},
+    )
+    assert response.status_code == 502, response.text
