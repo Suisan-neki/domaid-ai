@@ -11,6 +11,6 @@
 | `plan-with-screens.json` | 画面の記録を添えた試験の案（`POST /v1/plan`）の本文 |
 | `observation-kinds.json` | 麦漆の観測の種類の名前と扱い |
 
-- 写した元：Suisan-neki/mugiurushi のPR 224（ブランチ `claude/busy-mccarthy-bx4nkj`）。
+- 写した元：Suisan-neki/mugiurushi のブランチ `claude/screen-header-truncation`（切り捨てたヘッダーの名前 `headers_truncated` を含む）。それより前は PR 224。
 - 手で書き換えない。麦漆の側の内容が変わったら、麦漆で `MUGIURUSHI_UPDATE_CONTRACT=1 cargo test --locked --test coverage` を実行して書き直し、ここへ写す。
 - 内容は架空のデータだけである。

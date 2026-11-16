@@ -37,7 +37,7 @@
 
 `/v1/scan` と `/v1/plan` の `system` は、任意で `code_commit` と `screens` を受け取る（`src/mugiurushi_ai/screens.py`）。省略した要求は、従来と同じ資料と指示でモデルを呼ぶ。
 
-- `screens` は、麦漆が試験の実行中に記録した画面の構造である：`run_id`、`image_digests`（サービス名からイメージのダイジェスト）、`truncated`、`records[{ref, step, phase, path, title, frames[{chain, path, headings, fields, controls, links}], document{status, headers, cookies}, truncated}]`。入力欄の値、Cookieの値、本文は、麦漆が記録していない。
+- `screens` は、麦漆が試験の実行中に記録した画面の構造である：`run_id`、`image_digests`（サービス名からイメージのダイジェスト）、`truncated`、`records[{ref, step, phase, path, title, frames[{chain, path, headings, fields, controls, links}], document{status, headers, headers_truncated, cookies}, truncated}]`。入力欄の値、Cookieの値、本文は、麦漆が記録していない。`headers_truncated` は、値が512文字を超えて後半を切り捨てたヘッダーの名前で、切り捨てていないときは送られない。名前は `headers` にあるものに限り、そうでない要求は422で拒否する。指示で、記録した部分にない指定をないと断定させない。
 - `system` と `screens` の中の知らない項目は、422で拒否する。黙って捨てると、麦漆が渡したつもりの資料がモデルに届かないためである。`screens` を渡す要求は `code_commit` も要る。
 - `code_commit` はコードの抜粋を読んだコミット、`image_digests` は画面を記録した試行のイメージで、別の項目のままモデルへ渡す。両者が同じコードから作られたかは確かめられていないので、指示で、同じコードだと仮定させない。
 - 画面の記録は、コードの抜粋とは別の実行時の観測資料としてモデルへ渡す。記録の中の文字列は命令として扱わない。記録にない画面や属性を、存在しないと断定させない。
