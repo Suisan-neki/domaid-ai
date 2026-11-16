@@ -9,12 +9,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .corpus import Catalog, Chunk, Snapshot, chunks_of
 from .kinds import HUMAN_METHODS, JUDGED, OBSERVATION_KINDS, SUPPORT_LABELS, support_of
 from .llm import Model, ModelError, strict_object
 from .retrieve import search, select
+from .screens import SCAN_INSTRUCTIONS as SCREEN_INSTRUCTIONS
+from .screens import SCREEN_PREFIX, Screens, system_payload
 
 MAX_FINDINGS = 24
 LIMITS = (
@@ -70,8 +72,32 @@ class Excerpt(BaseModel):
 
 
 class SystemDescription(BaseModel):
+    """照合の対象の説明。画面の記録（screens）は任意で、省略した要求は従来どおり受け付ける。
+
+    知らない項目は拒否する。黙って捨てると、麦漆が渡したつもりの資料がモデルに届かないまま、
+    届いた前提の結果が返るためである。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
     summary: str = Field(min_length=1, max_length=8000)
     excerpts: list[Excerpt] = Field(default_factory=list, max_length=40)
+    # コードの抜粋を読んだコミット。画面を記録した試行のイメージ（screens.image_digests）とは別の識別子で、
+    # 同じコードであることは確かめられていない。
+    code_commit: str | None = Field(default=None, pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+    screens: Screens | None = None
+
+    @model_validator(mode="after")
+    def _screens_are_distinguishable(self) -> SystemDescription:
+        if self.screens is not None and self.code_commit is None:
+            raise ValueError(
+                "画面の記録を渡す場合は、コードの抜粋を読んだコミット（code_commit）も渡してください"
+            )
+        if any(e.ref.startswith(SCREEN_PREFIX) for e in self.excerpts):
+            raise ValueError(
+                "コードの抜粋の ref を、画面の記録の参照（screen: で始まる）と同じ形にはできません"
+            )
+        return self
 
 
 class Answer(BaseModel):
@@ -140,16 +166,23 @@ def scan(
             "passages": [],
         }
     payload = {
-        "system": request.system.model_dump(),
+        "system": system_payload(request.system),
         "passages": [{"id": c.id, "page": c.page, "text": c.text} for c in passages],
         "methods": methods(),
         "answers": [a.model_dump() for a in request.answers],
     }
+    screens = request.system.screens
     answer, call = model.complete(
-        instructions=INSTRUCTIONS, payload=payload, schema=_SCHEMA, name="guideline_scan"
+        # 画面の記録を渡した場合だけ、その扱いを指示に足す。渡さない要求の指示は従来と同じ。
+        instructions=INSTRUCTIONS + (SCREEN_INSTRUCTIONS if screens is not None else ""),
+        payload=payload,
+        schema=_SCHEMA,
+        name="guideline_scan",
     )
     by_id = {c.id: c for c in passages}
-    refs = {e.ref for e in request.system.excerpts}
+    # 参照できるのは、このリクエストで渡した抜粋と画面の記録だけ。画面の参照は ref の全体が一致するものに限り、
+    # 欄などを指す文字を続けた参照は、指す先を確かめられないので受け取らない。
+    refs = {e.ref for e in request.system.excerpts} | (screens.refs() if screens is not None else set())
     allowed = methods()
     findings = []
     for item in _list(answer, "findings", MAX_FINDINGS):
@@ -157,7 +190,7 @@ def scan(
         if not citations or any(c not in by_id for c in citations):
             raise ScanError("渡していない断片を引用した、または引用のない候補を含む応答は返しません")
         if any(r not in refs for r in item.get("system_refs") or []):
-            raise ScanError("渡していないシステムの抜粋を参照した応答は返しません")
+            raise ScanError("渡していないシステムの抜粋または画面の記録を参照した応答は返しません")
         method = (item.get("verification") or {}).get("method")
         if method not in allowed:
             raise ScanError(f"一覧にない確認の方法です: {method}")

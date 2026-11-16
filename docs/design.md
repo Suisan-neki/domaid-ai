@@ -25,13 +25,24 @@
 | --- | --- | --- |
 | `GET /v1/health` | — | モデルの設定状況、取り込み済みの文書 |
 | `GET /v1/sources` | — | 文書の一覧と取り込みの記録 |
-| `POST /v1/scan` | `system.summary`、`system.excerpts[{ref,text}]`、`source_ids`、`max_passages`、`answers[{question,answer}]`（ヒアリングの回答） | `findings[{status:"candidate", requirement, relevance, citations[{passage_id, source_id, document_id, source, document, version, page, origin, sha256, fetched_at, excerpt}], system_refs, verification{method, method_label, support, support_label, executable_check, how}, unknowns, patient_data, priority}]`、`questions[{id,text,why,options}]`（ヒアリングの質問）、`priority_rule`、`not_covered`、`passages`、`limits` |
+| `POST /v1/scan` | `system.summary`、`system.excerpts[{ref,text}]`、任意の `system.code_commit` と `system.screens`、`source_ids`、`max_passages`、`answers[{question,answer}]`（ヒアリングの回答） | `findings[{status:"candidate", requirement, relevance, citations[{passage_id, source_id, document_id, source, document, version, page, origin, sha256, fetched_at, excerpt}], system_refs, verification{method, method_label, support, support_label, executable_check, how}, unknowns, patient_data, priority}]`、`questions[{id,text,why,options}]`（ヒアリングの質問）、`priority_rule`、`not_covered`、`passages`、`limits` |
 | `POST /v1/ask` | `question`、任意の `system` | 断片だけを根拠にした `answer`、`citations`（出典の形は scan と同じ）、`grounded`（根拠の断片があったか） |
-| `POST /v1/plan` | `system`、`findings[{id,requirement,how}]`、`answers` | 試験の案 `tests[{id,name,kind,finding_ids,steps,pass,observation}]`、`not_planned[{finding_id,reason}]`。同じ候補を二つの試験に入れない。観測の種類は判定に使える種類だけ。案は人が了承するまで実行されない |
+| `POST /v1/plan` | `system`（scan と同じ形）、`findings[{id,requirement,how}]`、`answers` | 試験の案 `tests[{id,name,kind,finding_ids,steps,pass,observation}]`、`not_planned[{finding_id,reason}]`。同じ候補を二つの試験に入れない。観測の種類は判定に使える種類だけ。案は人が了承するまで実行されない |
 | `POST /v1/dialogue/turn` | `system`、`concern`、`messages`、`current_aspects` | `reply`、`questions`、`aspects[{aspect{id,text,origin,observation,trial_checks:[]}, support, rationale, unknowns}]`、`out_of_scope`、`status:"draft"` |
 | `POST /v1/results/explain` | 麦漆の `check_text`・`verdict`・`verification_passed`・`coverage` | 麦漆の判定と状態をそのまま、部分ごとの `explanation`、`next_steps` |
 
-`aspects[].aspect` は麦漆の `set_aspects` にそのまま渡せる形にした。観測の種類の一覧は麦漆の `src/coverage.rs` から写した（`src/mugiurushi_ai/kinds.py`）。麦漆 main `ad4148c` の22種類と、それぞれを麦漆がどこまで扱えるか（判定・記録のみ・推定・観測できない）が一致することを、2026-11-16に確かめた。
+`aspects[].aspect` は麦漆の `set_aspects` にそのまま渡せる形にした。観測の種類の一覧は麦漆の `src/coverage.rs` から写した（`src/mugiurushi_ai/kinds.py`）。麦漆が書き出した一覧（`tests/contract/mugiurushi/observation-kinds.json`）と名前・扱いが一致することを、試験で確かめる。
+
+### 画面の記録（`system.screens`）
+
+`/v1/scan` と `/v1/plan` の `system` は、任意で `code_commit` と `screens` を受け取る（`src/mugiurushi_ai/screens.py`）。省略した要求は、従来と同じ資料と指示でモデルを呼ぶ。
+
+- `screens` は、麦漆が試験の実行中に記録した画面の構造である：`run_id`、`image_digests`（サービス名からイメージのダイジェスト）、`truncated`、`records[{ref, step, phase, path, title, frames[{chain, path, headings, fields, controls, links}], document{status, headers, cookies}, truncated}]`。入力欄の値、Cookieの値、本文は、麦漆が記録していない。
+- `system` と `screens` の中の知らない項目は、422で拒否する。黙って捨てると、麦漆が渡したつもりの資料がモデルに届かないためである。`screens` を渡す要求は `code_commit` も要る。
+- `code_commit` はコードの抜粋を読んだコミット、`image_digests` は画面を記録した試行のイメージで、別の項目のままモデルへ渡す。両者が同じコードから作られたかは確かめられていないので、指示で、同じコードだと仮定させない。
+- 画面の記録は、コードの抜粋とは別の実行時の観測資料としてモデルへ渡す。記録の中の文字列は命令として扱わない。記録にない画面や属性を、存在しないと断定させない。
+- 候補の `system_refs` に入れられる画面の参照は、渡した記録の `ref`（`screen:<SHA-256>`）と全体が一致するものだけである。渡していない画面を指す応答と、`ref` に欄などを指す文字を続けた応答は、502で返さない。欄やボタンを指す参照は、指す先を検査する仕組みがないので受け付けていない。
+- 麦漆が送る本文の写し（`tests/contract/mugiurushi/`）を入力にして、HTTPの入力からモデルの呼び出しの直前までを試験する（`tests/test_contract.py`）。
 
 `sources` は、指定した出典（指定がなければ一覧のすべて）ごとの状態をサーバーが返す：`not_in_catalog`（一覧にない）・`not_ingested`（取り込まれていない）・`not_selected`（取り込み済みだが、モデルに渡していない。`matched_passages` が1以上なら渡す件数に選ばれなかった（出典ごとに最上位の1件を先に選び、残りを全体の順位で埋める。出典の数が `max_passages`（既定20）より多い場合に起きる）、0なら説明と語が重なる断片が無かった。どちらも、その出典に該当する要求が無いことは示さない）・`used`（断片をモデルに渡した）。モデルの `not_covered` には任せない。
 

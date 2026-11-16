@@ -11,13 +11,15 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .corpus import Catalog, Snapshot, chunks_of
 from .kinds import JUDGED, OBSERVATION_KINDS
 from .llm import Model, strict_object
 from .retrieve import search, select
 from .scan import Answer, SystemDescription, _citation, _list, _text
+from .screens import PLAN_INSTRUCTIONS as SCREEN_PLAN_INSTRUCTIONS
+from .screens import system_payload
 
 MAX_TESTS = 12
 MAX_FINDINGS = 24
@@ -76,6 +78,13 @@ class AskRequest(BaseModel):
     system: SystemDescription | None = None
     max_passages: int = Field(default=12, ge=1, le=40)
 
+    @model_validator(mode="after")
+    def _no_screens(self) -> AskRequest:
+        # 質問への回答は文書の断片だけを根拠にする。画面の記録の扱いを指示していないので、受け取らない。
+        if self.system is not None and self.system.screens is not None:
+            raise ValueError("質問（/v1/ask）では、画面の記録を受け取りません")
+        return self
+
 
 def ask(
     request: AskRequest, snapshots: dict[str, Snapshot], catalog: Catalog, model: Model
@@ -93,7 +102,7 @@ def ask(
         }
     payload = {
         "question": request.question,
-        "system": request.system.model_dump() if request.system else None,
+        "system": system_payload(request.system) if request.system else None,
         "passages": [{"id": c.id, "page": c.page, "text": c.text} for c in passages],
     }
     answer, call = model.complete(
@@ -130,13 +139,18 @@ def plan(request: PlanRequest, model: Model) -> dict[str, Any]:
     if len(set(ids)) != len(ids):
         raise FlowError("候補の id が重複しています")
     payload = {
-        "system": request.system.model_dump(),
+        "system": system_payload(request.system),
         "findings": [f.model_dump() for f in request.findings],
         "answers": [a.model_dump() for a in request.answers],
         "observation_kinds": [{"id": k, "support": v} for k, v in OBSERVATION_KINDS.items() if v == JUDGED],
     }
     answer, call = model.complete(
-        instructions=PLAN_INSTRUCTIONS, payload=payload, schema=_PLAN_SCHEMA, name="test_plan"
+        # 画面の記録を渡した場合だけ、その扱いを指示に足す。渡さない要求の指示は従来と同じ。
+        instructions=PLAN_INSTRUCTIONS
+        + (SCREEN_PLAN_INSTRUCTIONS if request.system.screens is not None else ""),
+        payload=payload,
+        schema=_PLAN_SCHEMA,
+        name="test_plan",
     )
     known = set(ids)
     used: set[str] = set()
