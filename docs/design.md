@@ -16,6 +16,7 @@
 | 試験範囲の下書き | AI | 観測の種類は麦漆の一覧だけ（サーバーが検証）。判定条件への対応づけは空 |
 | 試験の実行・判定・部分ごとの状態 | 麦漆 | 実行記録と照合した結果 |
 | 結果の説明 | AI | 状態と判定は麦漆の値を写す。AIは文だけ |
+| コードをたどった懸念 | AI（往復は麦漆が回す） | 根拠の行は、そのリクエストで麦漆が返した資料の行だけ（サーバーが検証）。推定であり、観測ではない |
 
 ## HTTP API
 
@@ -30,6 +31,7 @@
 | `POST /v1/plan` | `system`（scan と同じ形）、`findings[{id,requirement,how}]`、`answers` | 試験の案 `tests[{id,name,kind,finding_ids,steps,pass,observation}]`、`not_planned[{finding_id,reason}]`。同じ候補を二つの試験に入れない。観測の種類は判定に使える種類だけ。案は人が了承するまで実行されない |
 | `POST /v1/dialogue/turn` | `system`、`concern`、`messages`、`current_aspects` | `reply`、`questions`、`aspects[{aspect{id,text,origin,observation,trial_checks:[]}, support, rationale, unknowns}]`、`out_of_scope`、`status:"draft"` |
 | `POST /v1/results/explain` | 麦漆の `check_text`・`verdict`・`verification_passed`・`coverage` | 麦漆の判定と状態をそのまま、部分ごとの `explanation`、`next_steps` |
+| `POST /v1/investigate` | `repository`、`commit`、`operation`（対象の操作の文）、`summary`、任意の `architecture`、`material[]`（麦漆が返した資料：`search{query,ignore_case,hits[{path,line,text,before,after}],truncated}`、`list{prefix,paths,truncated}`、`read{path,blob,total_lines,start,end,text,truncated}`、`refused{request,reason}`）、`budget{rounds_left,requests_per_round}` | 続けるとき：`done:false`、`requests[{kind:search\|list\|read, …, why}]`（1回に `requests_per_round` 件まで）。結論のとき：`done:true`、`concerns[{id,estimate,evidence[{path,start,end}],concern,basis:repository\|external_default,check{by:read\|ask\|run,detail,observation}}]`、`questions`、`requests_dropped`。どちらも `status:"candidate"`、`limits`、`model` |
 
 `aspects[].aspect` は麦漆の `set_aspects` にそのまま渡せる形にした。観測の種類の一覧は麦漆の `src/coverage.rs` から写した（`src/mugiurushi_ai/kinds.py`）。麦漆が書き出した一覧（`tests/contract/mugiurushi/observation-kinds.json`）と名前・扱いが一致することを、試験で確かめる。
 
@@ -52,10 +54,21 @@
 
 `verification.support` は、その確認の方法を麦漆がどこまで扱えるか（`judged` 判定できる・`recorded_only` 記録のみ・`inference` 推定・`unsupported` 麦漆では観測できない・`human` 人による確認）。`executable_check` は `judged` のときだけ真で、それ以外の候補は試験が通っても未確認のまま残る。各応答の `model_call` には、指定したモデル名・APIが返したモデル名・応答のID・トークン数を記録する。
 
+### コードをたどる往復（`/v1/investigate`）
+
+設計は Suisan-neki/mugiurushi#230 と #16。往復を回すのは麦漆で、このサービスは状態を持たない（`src/mugiurushi_ai/investigate.py`）。
+
+- 麦漆は、固定したコミットのコードを、利用者が了承した範囲で返す。このサービスはリポジトリを持たず、パスが固定版にあるかも確かめない。求めるもののパスの形（相対パス、`..` を含まない）と、検索の語と読み取りの範囲の上限だけを確かめる。
+- 懸念の根拠の行は、そのリクエストの資料の行に限る。`read` は返した範囲、`search` は当たった行と前後の行である。資料にない行を指す懸念を含む応答は、502で返さない。
+- `budget.rounds_left` が0のときは、モデルが求めるものを返しても捨てて結論として返し、捨てた件数を `requests_dropped` に入れる。
+- 求めるものを返す回は、懸念を返さない。途中の懸念は、資料がそろってから出し直させる。
+- 資料の合計は40万文字まで。HTTPの入力全体は1MiBまでなので、多バイトの文字の多い資料では、先に入力の上限に達する。
+
 ## 送るデータ
 
 - OpenAIへ送るのは、公開文書の断片、開発者が書いたシステムの説明・コードの抜粋、麦漆の結果のうち確認項目の文と部分ごとの状態・説明だけ。
 - 非公開のリポジトリのコードの抜粋は、利用者が送ることを選び、麦漆の送る前の確認で内容と SHA-256 を確かめた場合だけ送る。本人の判断（2026-11-16）：「非公開のリポジトリもユーザーがリクエストしてきてるならできたほうがいい」。このサービスは受け取ったコードが公開か非公開かを区別できないので、確認は麦漆が行う。送ったコードは、`store=False` でも不正利用の監視のためのログなどとして OpenAI 側に残りうる（下の項目）。認証情報を含むファイル（`.env` など）は送らない。
+- コードをたどる往復（`/v1/investigate`）で送るのは、麦漆が固定したコミットから返した検索の結果、ファイルの一覧、読み取った範囲である。送る前の確認は、送るたびの内容とSHA-256ではなく、最初に一度、人が範囲（リポジトリ、コミット、送らないパス、往復と量の上限、対象の操作）を了承する形にする（2026-11-16に決定。麦漆の側で作る。Suisan-neki/mugiurushi#230）。秘密の値を持つことが多い種類のファイル（`.env`、鍵ファイルなど）は、麦漆が送らない。
 - 接続の試験とデモは架空のデータだけで行う。実患者の情報・生のログ・認証情報は送らない。麦漆から呼ぶときも、実行記録の生ログや画面写真、試験用の認証情報は送らない。
 - 応答は `store=False` で送る。これは Responses の応答を OpenAI 側に保存させない設定で、不正利用の監視のためのログなど、ほかの保存を止めるものではない（[OpenAIのデータの扱い](https://developers.openai.com/api/docs/guides/your-data)）。
 - モデルの接続先・APIキー・共有トークンは運営者がサーバー側で設定する。麦漆の画面から入力させない。
@@ -82,6 +95,7 @@
 ## 未実装・未確認
 
 - 回答の品質の評価。候補の当たり外れを体系的に測っていない。
+- `/v1/investigate` は偽のモデルでだけ試験した。実際のモデルで往復を通すのは、麦漆の側で往復を作った後に行う（Suisan-neki/mugiurushi#230 の段階4）。
 - `/v1/ask` を実際のモデルで通した記録は、麦漆の文書に見当たらない。
 - 埋め込みによる検索。断片の検索は語の重なりだけ。
 - 規格の本文（ISO・IECなど）は扱わない。条項番号と、本人が書いた要約で扱うかは未決。
