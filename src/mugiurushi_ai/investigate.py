@@ -199,6 +199,8 @@ class InvestigateRequest(BaseModel):
     # 麦漆の構成図の要約。任意。
     architecture: str | None = Field(default=None, max_length=8000)
     material: list[Material] = Field(max_length=MAX_MATERIAL)
+    # 往復ごとに資料へ足した件数（前の往復から順に）。任意。モデルへは送らず、キャッシュの区切りの位置にだけ使う。
+    material_rounds: list[Annotated[int, Field(ge=0)]] | None = Field(default=None, max_length=50)
     budget: Budget
 
     @model_validator(mode="after")
@@ -206,6 +208,8 @@ class InvestigateRequest(BaseModel):
         total = sum(_material_chars(m) for m in self.material)
         if total > MAX_MATERIAL_CHARS:
             raise ValueError(f"資料の合計は{MAX_MATERIAL_CHARS}文字までです")
+        if self.material_rounds is not None and sum(self.material_rounds) != len(self.material):
+            raise ValueError("material_rounds の合計が、資料の件数と合いません")
         return self
 
 
@@ -252,7 +256,7 @@ def investigate(request: InvestigateRequest, model: Model) -> dict[str, Any]:
         payload=payload,
         schema=_SCHEMA,
         name="code_investigation",
-        segments=segments(payload),
+        segments=segments(payload, request.material_rounds),
     )
     exhausted = request.budget.rounds_left == 0
     requests, rejected = _requests(answer, request.budget.requests_per_round)
@@ -272,23 +276,33 @@ def investigate(request: InvestigateRequest, model: Model) -> dict[str, Any]:
     }
 
 
-# 資料を分けるメッセージ1つあたりの件数。
+# 往復ごとの件数が分からないときに、資料を分けるメッセージ1つあたりの件数。
 MATERIAL_PER_SEGMENT = 8
 
 
-def segments(payload: dict[str, Any]) -> list[tuple[str, bool]]:
+def segments(payload: dict[str, Any], rounds: list[int] | None = None) -> list[tuple[str, bool]]:
     """payload を、キャッシュの区切りを置いた部分に分ける。
 
-    往復のたびに、資料は後ろへ足され、予算だけが変わる。変わらない部分（対象）を先に、資料を一定の件数ごとに順に、
-    変わる予算を最後に置く。区切りは、対象の終わりと、資料の最後の2つの部分の終わりに置く。前の往復で最後だった
-    部分は、件数が足りなければ今回は中身が増えているので、その1つ前の部分の終わりでキャッシュに当たる。
+    往復のたびに、資料は後ろへ足され、予算だけが変わる。変わらない部分（対象）を先に、資料を往復ごとの部分に分けて
+    順に、変わる予算を最後に置く。区切りは、対象の終わりと、資料の最後の2つの部分の終わりに置く。
+    キャッシュを探すのは、今回の要求に置いた区切りの位置だけである。前の往復で最後の部分の終わりに書いた
+    キャッシュは、今回は最後から2つ目の部分の終わりと同じ位置・同じ中身になるので、そこで当たる。
     1回の要求で書き込める区切りは4つまでなので、3つに抑える。
+    往復ごとの件数（rounds）が分からないときは、一定の件数ごとに分ける。この場合は区切りの位置が往復とそろわず、
+    キャッシュにはほとんど当たらない（実際のモデルで、入力の約2%だった。2026-11-17）。
     """
     head = {key: payload[key] for key in payload if key not in ("material", "budget")}
     material = payload["material"]
-    chunks = [material[i : i + MATERIAL_PER_SEGMENT] for i in range(0, len(material), MATERIAL_PER_SEGMENT)]
+    if rounds is None:
+        sizes = [MATERIAL_PER_SEGMENT] * -(-len(material) // MATERIAL_PER_SEGMENT)
+    else:
+        sizes = [size for size in rounds if size > 0]
+    groups, start = [], 0
+    for size in sizes:
+        groups.append(material[start : start + size])
+        start += size
     out = [(_dump(head), True)]
-    out += [(_dump({"material": chunk}), index >= len(chunks) - 2) for index, chunk in enumerate(chunks)]
+    out += [(_dump({"material": group}), index >= len(groups) - 2) for index, group in enumerate(groups)]
     out.append((_dump({"budget": payload["budget"]}), False))
     return out
 

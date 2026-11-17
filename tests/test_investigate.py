@@ -393,3 +393,33 @@ def test_the_split_parts_put_back_together_are_the_payload():
     assert joined == call["payload"]
     # 区切りは最大3つ（1回の要求で書き込めるのは4つまで）。
     assert sum(flag for _, flag in call["segments"]) == 3
+
+
+def test_with_the_count_per_round_the_previous_last_part_is_the_next_second_to_last():
+    # 2回目の往復の時点で資料4件（1回目で足した分）、3回目の時点で9件（2回目で5件足した）。
+    second = request(material=_material(4), material_rounds=[4])
+    _, model = post(second, answer(done=False, requests=[search()]))
+    third = request(
+        material=_material(9), material_rounds=[4, 5], budget={"rounds_left": 2, "requests_per_round": 4}
+    )
+    _, model3 = post(third, answer(done=False, requests=[search()]))
+    before, after = model.calls[0]["segments"], model3.calls[0]["segments"]
+    assert [len(json.loads(t)["material"]) for t, _ in after[1:-1]] == [4, 5]
+    # 前の往復で最後に区切りを置いた部分（書き込んだ位置）が、今回も同じ中身で区切りを持つ。キャッシュはそこで当たる。
+    assert before[1] == after[1] == (before[1][0], True)
+    assert before[0] == after[0]
+    # モデルへ送る中身には、往復ごとの件数を入れない。入れると、往復のたびに先頭が変わる。
+    assert "material_rounds" not in model3.calls[0]["payload"]
+    assert all("material_rounds" not in text for text, _ in after)
+
+
+def test_a_round_that_added_nothing_makes_no_empty_part():
+    body = request(material=_material(3), material_rounds=[2, 0, 1])
+    _, model = post(body, answer(done=False, requests=[search()]))
+    assert [len(json.loads(t)["material"]) for t, _ in model.calls[0]["segments"][1:-1]] == [2, 1]
+
+
+def test_a_count_per_round_that_does_not_add_up_is_refused():
+    response, model = post(request(material=_material(3), material_rounds=[1, 1]), answer())
+    assert response.status_code == 422, response.text
+    assert model.calls == []
