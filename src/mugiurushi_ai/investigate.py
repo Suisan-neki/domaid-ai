@@ -247,62 +247,93 @@ def investigate(request: InvestigateRequest, model: Model) -> dict[str, Any]:
         instructions=INSTRUCTIONS, payload=payload, schema=_SCHEMA, name="code_investigation"
     )
     exhausted = request.budget.rounds_left == 0
-    requests = _requests(answer, request.budget.requests_per_round)
-    done = answer.get("done") is True or exhausted or not requests
+    requests, rejected = _requests(answer, request.budget.requests_per_round)
+    done = answer.get("done") is True or exhausted or not (requests or rejected)
     base = {"status": "candidate", "limits": LIMITS, "model": call}
     if not done:
         # 求めるものを返す回は、結論を返さない。途中の懸念は、資料がそろってから出し直させる。
-        return {**base, "done": False, "requests": requests}
+        # 渡せない求め（rejected）は、その件だけを理由とともに返す。麦漆が資料に入れて、次の往復でモデルに伝える。
+        return {**base, "done": False, "requests": requests, "rejected": rejected}
     return {
         **base,
         "done": True,
         # 予算を使い切ったのに求めるものがあった場合は、捨てたことを示す。
-        "requests_dropped": len(requests) if requests else 0,
+        "requests_dropped": len(requests) + len(rejected),
         "concerns": _concerns(answer, covered_lines(request.material)),
         "questions": _questions(answer),
     }
 
 
-def _requests(answer: dict, limit: int) -> list[dict[str, Any]]:
+def _requests(answer: dict, limit: int) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """モデルが求めたものを、麦漆へ渡せるもの（requests）と渡せないもの（rejected）に分ける。
+
+    渡せない求めがあっても応答ごと拒まない。1件の誤りで往復全体が止まらないよう、その件だけを理由とともに返す
+    （実際のモデルで、1件の求めのために往復が止まった。2026-11-17）。requests が配列でない応答は形が壊れているので拒む。
+    """
     items = answer.get("requests")
-    if not isinstance(items, list) or len(items) > limit:
-        raise InvestigateError(f"応答の requests が不正です（1回に{limit}件まで）")
-    out = []
-    for item in items:
-        kind, why = item.get("kind"), item.get("why")
-        if not isinstance(why, str) or not why.strip():
-            raise InvestigateError("理由（why）のない要求を含む応答は返しません")
-        why = why.strip()[:500]
-        if kind == "search":
-            query = item.get("query")
-            if (
-                not isinstance(query, str)
-                or not query
-                or len(query) > MAX_QUERY_CHARS
-                or _CONTROL.search(query)
-            ):
-                raise InvestigateError("検索の語が不正な要求を含む応答は返しません")
-            out.append(
-                {"kind": "search", "query": query, "ignore_case": item.get("ignore_case") is True, "why": why}
+    if not isinstance(items, list):
+        raise InvestigateError("応答の requests が不正です")
+    out: list[dict[str, Any]] = []
+    rejected: list[dict[str, str]] = []
+    for index, item in enumerate(items):
+        if index >= limit:
+            rejected.append(
+                {"request": _describe(item), "reason": f"1回に求められるのは{limit}件までなので、答えない"}
             )
-        elif kind == "list":
-            prefix = item.get("prefix") or ""
-            if not isinstance(prefix, str) or (prefix and not _path_ok(prefix.rstrip("/"))):
-                raise InvestigateError("一覧のパスが不正な要求を含む応答は返しません")
-            out.append({"kind": "list", "prefix": prefix.rstrip("/"), "why": why})
-        elif kind == "read":
-            path, start, end = item.get("path"), item.get("start"), item.get("end")
-            if not isinstance(path, str) or not _path_ok(path):
-                raise InvestigateError("読み取りのパスが不正な要求を含む応答は返しません")
-            if not isinstance(start, int) or not isinstance(end, int) or start < 1 or end < start:
-                raise InvestigateError("読み取りの範囲は、1以上の最初の行から最後の行までで指定してください")
-            # 長すぎる範囲は、拒まずに最初の行から上限の行数までに縮める。実際のモデルが、ファイル全体のつもりで
-            # 長い範囲を求めることがあった（2026-11-17）。返す資料には実際の範囲が入るので、続きは次の往復で求められる。
-            end = min(end, start + MAX_READ_LINES - 1)
-            out.append({"kind": "read", "path": path, "start": start, "end": end, "why": why})
-        else:
-            raise InvestigateError("知らない種類の要求を含む応答は返しません")
-    return out
+            continue
+        try:
+            out.append(_request(item))
+        except InvestigateError as error:
+            rejected.append({"request": _describe(item), "reason": str(error)})
+    return out, rejected
+
+
+def _describe(item: Any) -> str:
+    """渡せない求めを、モデルが自分の求めと分かる短い文にする。"""
+    if not isinstance(item, dict):
+        return "（形の不正な求め）"
+    kind = item.get("kind")
+    if kind == "read":
+        text = f"read {item.get('path')!r} {item.get('start')}-{item.get('end')}"
+    elif kind == "search":
+        text = f"search {item.get('query')!r}"
+    elif kind == "list":
+        text = f"list {item.get('prefix')!r}"
+    else:
+        text = f"{kind!r}"
+    return text[:300]
+
+
+def _request(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise InvestigateError("求めの形が不正です")
+    kind, why = item.get("kind"), item.get("why")
+    if not isinstance(why, str) or not why.strip():
+        raise InvestigateError("理由（why）のない求めには答えない")
+    why = why.strip()[:500]
+    if kind == "search":
+        query = item.get("query")
+        if not isinstance(query, str) or not query or len(query) > MAX_QUERY_CHARS or _CONTROL.search(query):
+            raise InvestigateError(
+                f"検索の語は、改行などの制御文字を含まない1〜{MAX_QUERY_CHARS}文字にしてください"
+            )
+        return {"kind": "search", "query": query, "ignore_case": item.get("ignore_case") is True, "why": why}
+    if kind == "list":
+        prefix = item.get("prefix") or ""
+        if not isinstance(prefix, str) or (prefix and not _path_ok(prefix.rstrip("/"))):
+            raise InvestigateError("一覧のパスは、リポジトリの中の相対パスにしてください")
+        return {"kind": "list", "prefix": prefix.rstrip("/"), "why": why}
+    if kind == "read":
+        path, start, end = item.get("path"), item.get("start"), item.get("end")
+        if not isinstance(path, str) or not _path_ok(path):
+            raise InvestigateError("読み取りのパスは、リポジトリの中の相対パスにしてください")
+        if not isinstance(start, int) or not isinstance(end, int) or start < 1 or end < start:
+            raise InvestigateError("読み取りの範囲は、1以上の最初の行から最後の行までで指定してください")
+        # 長すぎる範囲は、拒まずに最初の行から上限の行数までに縮める。実際のモデルが、ファイル全体のつもりで
+        # 長い範囲を求めることがあった（2026-11-17）。返す資料には実際の範囲が入るので、続きは次の往復で求められる。
+        end = min(end, start + MAX_READ_LINES - 1)
+        return {"kind": "read", "path": path, "start": start, "end": end, "why": why}
+    raise InvestigateError("知らない種類の求めには答えない")
 
 
 def _text(value: Any, limit: int) -> str:
