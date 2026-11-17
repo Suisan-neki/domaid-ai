@@ -221,14 +221,38 @@ def test_concerns_with_an_unknown_way_to_check_are_refused(bad):
         [search("a\nb")],
         [{**search(), "why": " "}],
         [{**search(), "kind": "delete"}],
-        [search()] * (MAX_REQUESTS + 1),
     ],
 )
-def test_requests_the_service_cannot_pass_on_are_refused(bad):
+def test_a_request_the_service_cannot_pass_on_is_rejected_alone_with_its_reason(bad):
+    # 渡せない求めがあっても応答ごと拒まず、その件だけを理由とともに返す。ほかの求めは麦漆へ渡す。
     response, _ = post(
         request(budget={"rounds_left": 3, "requests_per_round": MAX_REQUESTS}),
-        answer(done=False, requests=bad),
+        answer(done=False, requests=[*bad, search("national_id")]),
     )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["done"] is False
+    assert [r["query"] for r in body["requests"]] == ["national_id"]
+    assert len(body["rejected"]) == 1
+    assert body["rejected"][0]["request"] and body["rejected"][0]["reason"]
+    assert "concerns" not in body
+
+
+def test_a_round_whose_only_requests_are_rejected_still_continues():
+    response, _ = post(request(), answer(done=False, requests=[read("../etc/passwd")]))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["done"] is False and body["requests"] == []
+    assert body["rejected"] == [
+        {
+            "request": "read '../etc/passwd' 1-40",
+            "reason": "読み取りのパスは、リポジトリの中の相対パスにしてください",
+        }
+    ]
+
+
+def test_a_response_whose_requests_are_not_a_list_is_refused():
+    response, _ = post(request(), {**answer(done=False), "requests": "search everything"})
     assert response.status_code == 502, response.text
 
 
@@ -244,9 +268,14 @@ def test_a_read_longer_than_the_limit_is_shortened_not_refused():
     }
 
 
-def test_requests_over_the_per_round_limit_are_refused():
-    response, _ = post(request(), answer(done=False, requests=[search()] * 5))
-    assert response.status_code == 502, response.text
+def test_requests_over_the_per_round_limit_are_rejected_not_passed_on():
+    # 予算は1回に4件。5件目からは渡さず、理由を返す。
+    response, _ = post(request(), answer(done=False, requests=[search(f"q{n}") for n in range(6)]))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [r["query"] for r in body["requests"]] == ["q0", "q1", "q2", "q3"]
+    assert [r["request"] for r in body["rejected"]] == ["search 'q4'", "search 'q5'"]
+    assert all("4件まで" in r["reason"] for r in body["rejected"])
 
 
 def test_when_no_rounds_are_left_the_answer_is_a_conclusion_and_requests_are_dropped():
