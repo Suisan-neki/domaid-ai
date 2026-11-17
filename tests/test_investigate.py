@@ -7,7 +7,7 @@ import copy
 import pytest
 from fastapi.testclient import TestClient
 
-from mugiurushi_ai.investigate import INSTRUCTIONS, MAX_REQUESTS
+from mugiurushi_ai.investigate import INSTRUCTIONS, MAX_READ_LINES, MAX_REQUESTS
 from mugiurushi_ai.llm import FakeModel
 from mugiurushi_ai.server import create_app
 
@@ -217,7 +217,6 @@ def test_concerns_with_an_unknown_way_to_check_are_refused(bad):
         [read("/abs/path.py")],
         [read("app/patient.py", 0, 10)],
         [read("app/patient.py", 10, 5)],
-        [read("app/patient.py", 1, 401)],
         [search("")],
         [search("a\nb")],
         [{**search(), "why": " "}],
@@ -231,6 +230,18 @@ def test_requests_the_service_cannot_pass_on_are_refused(bad):
         answer(done=False, requests=bad),
     )
     assert response.status_code == 502, response.text
+
+
+def test_a_read_longer_than_the_limit_is_shortened_not_refused():
+    response, _ = post(request(), answer(done=False, requests=[read("app/patient.py", 5, 900)]))
+    assert response.status_code == 200, response.text
+    assert response.json()["requests"][0] | {"why": None} == {
+        "kind": "read",
+        "path": "app/patient.py",
+        "start": 5,
+        "end": 5 + MAX_READ_LINES - 1,
+        "why": None,
+    }
 
 
 def test_requests_over_the_per_round_limit_are_refused():
