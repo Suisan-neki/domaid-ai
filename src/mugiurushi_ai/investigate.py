@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Annotated, Any, Literal
 
@@ -34,6 +35,9 @@ LIMITS = (
 )
 
 INSTRUCTIONS = """あなたは、医療分野のシステムを作る開発者を支援します。対象の操作（payload.operation）が、コードの中でどう処理されるかを、麦漆という検証基盤が固定したコミットから返す資料で調べ、気になる点（懸念）を挙げます。
+
+入力の形：
+- payload は、順に並んだ複数のメッセージに分けて渡します。最初のメッセージに対象（repository、commit、operation、summary、architecture、observation_kinds）、続くメッセージに資料（material）を前から順に、最後のメッセージに予算（budget）が入ります。資料は、それらのメッセージの material をつなげたものです。
 
 調べ方：
 - 資料（payload.material）は、あなたがこれまでに求め、麦漆が返した検索の結果（kind: search）、ファイルの一覧（kind: list）、読み取った範囲（kind: read）です。麦漆が返せなかった要求は kind: refused として理由とともに入っています。最初の回は空です。
@@ -244,7 +248,11 @@ def investigate(request: InvestigateRequest, model: Model) -> dict[str, Any]:
         "observation_kinds": sorted(OBSERVATION_KINDS),
     }
     answer, call = model.complete(
-        instructions=INSTRUCTIONS, payload=payload, schema=_SCHEMA, name="code_investigation"
+        instructions=INSTRUCTIONS,
+        payload=payload,
+        schema=_SCHEMA,
+        name="code_investigation",
+        segments=segments(payload),
     )
     exhausted = request.budget.rounds_left == 0
     requests, rejected = _requests(answer, request.budget.requests_per_round)
@@ -262,6 +270,31 @@ def investigate(request: InvestigateRequest, model: Model) -> dict[str, Any]:
         "concerns": _concerns(answer, covered_lines(request.material)),
         "questions": _questions(answer),
     }
+
+
+# 資料を分けるメッセージ1つあたりの件数。
+MATERIAL_PER_SEGMENT = 8
+
+
+def segments(payload: dict[str, Any]) -> list[tuple[str, bool]]:
+    """payload を、キャッシュの区切りを置いた部分に分ける。
+
+    往復のたびに、資料は後ろへ足され、予算だけが変わる。変わらない部分（対象）を先に、資料を一定の件数ごとに順に、
+    変わる予算を最後に置く。区切りは、対象の終わりと、資料の最後の2つの部分の終わりに置く。前の往復で最後だった
+    部分は、件数が足りなければ今回は中身が増えているので、その1つ前の部分の終わりでキャッシュに当たる。
+    1回の要求で書き込める区切りは4つまでなので、3つに抑える。
+    """
+    head = {key: payload[key] for key in payload if key not in ("material", "budget")}
+    material = payload["material"]
+    chunks = [material[i : i + MATERIAL_PER_SEGMENT] for i in range(0, len(material), MATERIAL_PER_SEGMENT)]
+    out = [(_dump(head), True)]
+    out += [(_dump({"material": chunk}), index >= len(chunks) - 2) for index, chunk in enumerate(chunks)]
+    out.append((_dump({"budget": payload["budget"]}), False))
+    return out
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _requests(answer: dict, limit: int) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
