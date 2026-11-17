@@ -59,7 +59,7 @@ class OpenAIModel:
         try:
             data = json.loads(response.output_text)
         except (json.JSONDecodeError, TypeError) as error:
-            raise ModelError("モデルの応答がJSONではありません") from error
+            raise ModelError(f"モデルの応答がJSONではありません（{_why_not_json(response)}）") from error
         usage = getattr(response, "usage", None)
         return data, {
             "requested_model": self.name,
@@ -72,6 +72,25 @@ class OpenAIModel:
                 getattr(usage, "input_tokens_details", None), "cached_tokens", None
             ),
         }
+
+
+def _why_not_json(response: Any) -> str:
+    """JSONとして読めなかった応答の手がかり。本文は含めず、状態・途中で終わった理由・断り・長さ・トークン数だけを返す。"""
+    details = getattr(response, "incomplete_details", None)
+    refused = any(
+        getattr(part, "type", None) == "refusal"
+        for item in getattr(response, "output", None) or []
+        for part in getattr(item, "content", None) or []
+    )
+    usage = getattr(response, "usage", None)
+    text = getattr(response, "output_text", None)
+    return (
+        f"状態 {getattr(response, 'status', None)}、"
+        f"途中で終わった理由 {getattr(details, 'reason', None)}、"
+        f"断り {'あり' if refused else 'なし'}、"
+        f"本文 {len(text) if isinstance(text, str) else None}文字、"
+        f"入力 {getattr(usage, 'input_tokens', None)}・出力 {getattr(usage, 'output_tokens', None)}トークン"
+    )
 
 
 class FakeModel:

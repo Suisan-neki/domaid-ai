@@ -2,7 +2,9 @@
 
 from types import SimpleNamespace
 
-from mugiurushi_ai.llm import OpenAIModel
+import pytest
+
+from mugiurushi_ai.llm import ModelError, OpenAIModel
 
 
 class _Stream:
@@ -19,12 +21,11 @@ class _Stream:
         return self._response
 
 
-def _model(usage):
+def _model(usage, **response_fields):
     model = OpenAIModel.__new__(OpenAIModel)
     model.name = "synthetic-model"
-    response = SimpleNamespace(
-        output_text='{"ok": true}', model="synthetic-model-1", id="resp_1", usage=usage
-    )
+    fields = {"output_text": '{"ok": true}', "model": "synthetic-model-1", "id": "resp_1", "usage": usage}
+    response = SimpleNamespace(**(fields | response_fields))
     model._client = SimpleNamespace(responses=SimpleNamespace(stream=lambda **_: _Stream(response)))
     return model
 
@@ -48,3 +49,20 @@ def test_usage_separates_cached_input_tokens():
 def test_missing_usage_is_reported_as_unknown():
     _, call = _model(None).complete(instructions="指示", payload={}, schema={}, name="t")
     assert call["input_tokens"] is None and call["cached_input_tokens"] is None
+
+
+def test_a_response_that_is_not_json_says_why_without_the_text():
+    usage = SimpleNamespace(input_tokens=50000, output_tokens=12000, input_tokens_details=None)
+    model = _model(
+        usage,
+        output_text='{"done": false, "requests": [{"kind": "rea',
+        status="incomplete",
+        incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+        output=[SimpleNamespace(content=[SimpleNamespace(type="output_text")])],
+    )
+    with pytest.raises(ModelError) as raised:
+        model.complete(instructions="指示", payload={}, schema={}, name="t")
+    message = str(raised.value)
+    assert "状態 incomplete" in message and "max_output_tokens" in message
+    assert "断り なし" in message and "入力 50000・出力 12000" in message
+    assert "requests" not in message, "応答の本文を含めない"
