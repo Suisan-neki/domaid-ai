@@ -86,7 +86,9 @@ class OpenAIModel:
         try:
             data = json.loads(response.output_text)
         except (json.JSONDecodeError, TypeError) as error:
-            raise ModelError(f"モデルの応答がJSONではありません（{_why_not_json(response)}）") from error
+            raise ModelError(
+                f"モデルの応答がJSONではありません（{_why_not_json(response, error)}）"
+            ) from error
         usage = getattr(response, "usage", None)
         return data, {
             "requested_model": self.name,
@@ -122,7 +124,7 @@ def _cached_input(instructions: str, segments: list[Segment]) -> list[dict[str, 
     return messages
 
 
-def _why_not_json(response: Any) -> str:
+def _why_not_json(response: Any, error: Exception | None = None) -> str:
     """JSONとして読めなかった応答の手がかり。本文は含めず、状態・途中で終わった理由・断り・長さ・トークン数だけを返す。"""
     details = getattr(response, "incomplete_details", None)
     refused = any(
@@ -132,7 +134,21 @@ def _why_not_json(response: Any) -> str:
     )
     usage = getattr(response, "usage", None)
     text = getattr(response, "output_text", None)
+    items = getattr(response, "output", None) or []
+    kinds = [getattr(item, "type", None) for item in items]
+    texts = sum(
+        1
+        for item in items
+        for part in getattr(item, "content", None) or []
+        if getattr(part, "type", None) == "output_text"
+    )
+    where = (
+        f"{error.msg}（{error.pos}文字目）"
+        if isinstance(error, json.JSONDecodeError)
+        else type(error).__name__
+    )
     return (
+        f"出力の項目 {kinds}、本文の部分 {texts}個、読み取りの失敗 {where}、"
         f"状態 {getattr(response, 'status', None)}、"
         f"途中で終わった理由 {getattr(details, 'reason', None)}、"
         f"断り {'あり' if refused else 'なし'}、"

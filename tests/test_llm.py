@@ -74,6 +74,7 @@ def test_a_response_that_is_not_json_says_why_without_the_text():
     message = str(raised.value)
     assert "状態 incomplete" in message and "max_output_tokens" in message
     assert "断り なし" in message and "入力 50000・出力 12000" in message
+    assert "本文の部分 1個" in message and "読み取りの失敗 Unterminated string" in message
     assert "requests" not in message, "応答の本文を含めない"
 
 
