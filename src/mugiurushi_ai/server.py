@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from . import corpus as corpus_module
 from .dialogue import DialogueError, ExplainRequest, TurnRequest, explain, turn
 from .flow import AskRequest, FlowError, PlanRequest, ask, plan
+from .investigate import InvestigateError, InvestigateRequest, investigate
 from .llm import Model, ModelError
 from .scan import ScanError, ScanRequest, scan
 
@@ -128,6 +129,13 @@ def create_app(*, token: str, corpus: Path, model: Model | None, model_note: str
         try:
             return plan(body, model)
         except (FlowError, ModelError) as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @app.post("/v1/investigate", dependencies=[Depends(authorized)])
+    def investigate_endpoint(body: InvestigateRequest, model: Model = Depends(require_model)):
+        try:
+            return investigate(body, model)
+        except (InvestigateError, ModelError) as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.post("/v1/dialogue/turn", dependencies=[Depends(authorized)])
