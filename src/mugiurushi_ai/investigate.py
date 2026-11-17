@@ -294,14 +294,11 @@ def _requests(answer: dict, limit: int) -> list[dict[str, Any]]:
             path, start, end = item.get("path"), item.get("start"), item.get("end")
             if not isinstance(path, str) or not _path_ok(path):
                 raise InvestigateError("読み取りのパスが不正な要求を含む応答は返しません")
-            if (
-                not isinstance(start, int)
-                or not isinstance(end, int)
-                or start < 1
-                or end < start
-                or end - start + 1 > MAX_READ_LINES
-            ):
-                raise InvestigateError(f"読み取りの範囲は、1以上の最初の行から{MAX_READ_LINES}行までです")
+            if not isinstance(start, int) or not isinstance(end, int) or start < 1 or end < start:
+                raise InvestigateError("読み取りの範囲は、1以上の最初の行から最後の行までで指定してください")
+            # 長すぎる範囲は、拒まずに最初の行から上限の行数までに縮める。実際のモデルが、ファイル全体のつもりで
+            # 長い範囲を求めることがあった（2026-11-17）。返す資料には実際の範囲が入るので、続きは次の往復で求められる。
+            end = min(end, start + MAX_READ_LINES - 1)
             out.append({"kind": "read", "path": path, "start": start, "end": end, "why": why})
         else:
             raise InvestigateError("知らない種類の要求を含む応答は返しません")
