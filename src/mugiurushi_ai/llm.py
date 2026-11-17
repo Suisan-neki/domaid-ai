@@ -67,6 +67,10 @@ class OpenAIModel:
             "response_id": getattr(response, "id", None),
             "input_tokens": getattr(usage, "input_tokens", None),
             "output_tokens": getattr(usage, "output_tokens", None),
+            # 入力のうち、キャッシュから読んだ分。単価が違うので、費用を出すために分けて返す。
+            "cached_input_tokens": getattr(
+                getattr(usage, "input_tokens_details", None), "cached_tokens", None
+            ),
         }
 
 
