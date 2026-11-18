@@ -122,3 +122,33 @@ def test_plan_groups_findings_and_rejects_unknown_or_duplicated_ones():
                 }
             ),
         )
+
+
+def test_a_concern_candidate_reaches_the_model_with_its_source_and_guideline_ones_stay_as_before():
+    model = FakeModel(
+        {
+            "tests": [
+                {
+                    "name": "番号がログに出ないこと",
+                    "kind": "browser",
+                    "finding_ids": ["f1", "c-1"],
+                    "steps": ["架空の番号で登録する"],
+                    "pass": ["ログに番号が出ない"],
+                    "observation": "container_log",
+                }
+            ],
+            "not_planned": [],
+        }
+    )
+    findings = [
+        {"id": "f1", "requirement": "要求f1"},
+        {"id": "c-1", "requirement": "次のことが起きていないこと：番号がログに出る", "source": "concern"},
+    ]
+    result = plan(PlanRequest.model_validate({"system": SYSTEM, "findings": findings}), model)
+    assert result["tests"][0]["finding_ids"] == ["f1", "c-1"]
+    sent = model.calls[0]["payload"]["findings"]
+    assert sent[0] == {"id": "f1", "requirement": "要求f1", "how": ""}, "ガイドラインの候補の形は変えない"
+    assert sent[1]["source"] == "concern"
+    assert "懸念が起きていないことを確かめる試験" in model.calls[0]["instructions"]
+    with pytest.raises(ValueError):
+        PlanRequest.model_validate({"system": SYSTEM, "findings": [{**findings[1], "source": "other"}]})
