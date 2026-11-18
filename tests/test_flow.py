@@ -152,3 +152,39 @@ def test_a_concern_candidate_reaches_the_model_with_its_source_and_guideline_one
     assert "懸念が起きていないことを確かめる試験" in model.calls[0]["instructions"]
     with pytest.raises(ValueError):
         PlanRequest.model_validate({"system": SYSTEM, "findings": [{**findings[1], "source": "other"}]})
+
+
+def test_concern_evidence_reaches_the_model_only_when_given():
+    answer = {
+        "tests": [
+            {
+                "name": "番号がログに出ないこと",
+                "kind": "browser",
+                "finding_ids": ["c-1"],
+                "steps": ["架空の番号で登録する"],
+                "pass": ["ログに番号が出ない"],
+                "observation": "container_log",
+            }
+        ],
+        "not_planned": [],
+    }
+    concern = {
+        "id": "c-1",
+        "requirement": "次のことが起きていないこと：番号がログに出る",
+        "source": "concern",
+    }
+    evidence = [{"ref": "app/patient.py:2-2", "text": "1: def save(p):\n2:     log(p.national_id)"}]
+    # 照合をしていない場合は、読んだファイルの抜粋がなく、根拠の行の抜粋だけがある。
+    model = FakeModel(answer)
+    plan(
+        PlanRequest.model_validate(
+            {"system": {**SYSTEM, "excerpts": []}, "findings": [concern], "evidence": evidence}
+        ),
+        model,
+    )
+    assert model.calls[0]["payload"]["evidence"] == evidence
+    assert "payload.evidence" in model.calls[0]["instructions"]
+    # 根拠の行がないときは、これまでと同じ形で渡す。
+    model = FakeModel(answer)
+    plan(PlanRequest.model_validate({"system": SYSTEM, "findings": [concern]}), model)
+    assert "evidence" not in model.calls[0]["payload"]
