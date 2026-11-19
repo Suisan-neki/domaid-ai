@@ -184,6 +184,7 @@ def test_concern_evidence_reaches_the_model_only_when_given():
     )
     assert model.calls[0]["payload"]["evidence"] == evidence
     assert "payload.evidence" in model.calls[0]["instructions"]
+    assert "@コミット" in model.calls[0]["instructions"], "前のコミットの行を示す参照の意味を伝える"
     # 根拠の行がないときは、これまでと同じ形で渡す。
     model = FakeModel(answer)
     plan(PlanRequest.model_validate({"system": SYSTEM, "findings": [concern]}), model)
