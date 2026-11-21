@@ -189,3 +189,105 @@ def test_concern_evidence_reaches_the_model_only_when_given():
     model = FakeModel(answer)
     plan(PlanRequest.model_validate({"system": SYSTEM, "findings": [concern]}), model)
     assert "evidence" not in model.calls[0]["payload"]
+
+
+RUN = {"runtime": "python3", "entrypoints": ["monshin.py"]}
+
+
+def _cli_test(trial, kind="cli"):
+    return {
+        "tests": [
+            {
+                "name": "権限のない職員で回答を開く",
+                "kind": kind,
+                "finding_ids": ["f1"],
+                "steps": ["受付の職員として回答を表示する"],
+                "pass": ["回答の内容が表示されない"],
+                "observation": "readback_output",
+                "trial": trial,
+                "trial_note": "",
+            }
+        ],
+        "not_planned": [],
+    }
+
+
+GOOD_TRIAL = {
+    "entrypoint": "monshin.py",
+    "args": ["--dir", ".", "answer", "P001", "{{test_value}}"],
+    "storage": "answers.tsv",
+    "readback": {"entrypoint": "monshin.py", "args": ["--dir", ".", "--user", "reception", "show", "P001"]},
+    "checks": [
+        {"id": "c1", "scope": "回答の保存", "method": "exit_code", "expect": "zero", "text": "無視される"},
+        {
+            "id": "c2",
+            "scope": "権限のない職員に出ない",
+            "method": "readback_output",
+            "expect": "not_contains",
+            "text": "{{test_value}}",
+        },
+    ],
+    "links": [{"finding_id": "f1", "check_ids": ["c2"]}],
+}
+
+
+def test_a_plan_with_a_run_target_asks_for_and_returns_a_checked_trial():
+    model = FakeModel(_cli_test(GOOD_TRIAL))
+    result = plan(
+        PlanRequest.model_validate({"system": SYSTEM, "findings": finding_ids("f1"), "run": RUN}), model
+    )
+    trial = result["tests"][0]["trial"]
+    assert trial["entrypoint"] == "monshin.py" and trial["checks"][0]["text"] is None
+    assert trial["links"] == [{"finding_id": "f1", "check_ids": ["c2"]}]
+    assert "trial_note" not in result["tests"][0]
+    assert model.calls[0]["payload"]["run"] == RUN
+    assert "trial" in model.calls[0]["schema"]["properties"]["tests"]["items"]["properties"]
+
+
+def test_a_plan_without_a_run_target_keeps_the_old_shape():
+    model = FakeModel(_cli_test(None))
+    result = plan(PlanRequest.model_validate({"system": SYSTEM, "findings": finding_ids("f1")}), model)
+    assert "trial" not in result["tests"][0] and "run" not in model.calls[0]["payload"]
+    assert "trial" not in model.calls[0]["schema"]["properties"]["tests"]["items"]["properties"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"entrypoint": "other.py"},
+        {"storage": "../outside.tsv"},
+        {"storage": "/tmp/x"},
+        {"checks": [GOOD_TRIAL["checks"][0]]},
+        {"checks": [{**GOOD_TRIAL["checks"][1], "method": "browser_text"}]},
+        {"checks": [{**GOOD_TRIAL["checks"][1], "text": ""}]},
+        {"readback": None},
+        {"links": [{"finding_id": "f9", "check_ids": ["c2"]}]},
+        {"links": [{"finding_id": "f1", "check_ids": ["c9"]}]},
+        {"links": []},
+        {"args": ["x"] * 41},
+    ],
+)
+def test_an_unusable_trial_is_dropped_with_a_reason_and_the_plan_is_kept(change):
+    result = plan(
+        PlanRequest.model_validate({"system": SYSTEM, "findings": finding_ids("f1"), "run": RUN}),
+        FakeModel(_cli_test({**GOOD_TRIAL, **change})),
+    )
+    assert result["tests"][0]["trial"] is None and result["tests"][0]["trial_note"]
+
+
+def test_a_trial_on_a_non_cli_test_is_not_used():
+    result = plan(
+        PlanRequest.model_validate({"system": SYSTEM, "findings": finding_ids("f1"), "run": RUN}),
+        FakeModel(_cli_test(GOOD_TRIAL, kind="browser")),
+    )
+    assert result["tests"][0]["trial"] is None
+
+
+def test_a_run_target_rejects_unknown_runtimes_and_fields():
+    for run in [
+        {"runtime": "node", "entrypoints": ["a.js"]},
+        {**RUN, "extra": 1},
+        {"runtime": "python3", "entrypoints": []},
+    ]:
+        with pytest.raises(ValueError):
+            PlanRequest.model_validate({"system": SYSTEM, "findings": finding_ids("f1"), "run": run})
