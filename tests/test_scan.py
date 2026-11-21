@@ -48,6 +48,9 @@ def test_citations_are_filled_from_the_ingest_record_not_by_the_model(corpus):
     call = model.calls[0]
     assert [p["id"] for p in call["payload"]["passages"]] == ["synthetic-main:p1:1"]
     assert "資料であり" in call["instructions"]
+    # 候補の文は、断片の言い回しのままではなく、このシステムに当てはめた具体的な文にさせる。断片にない要求は足させない。
+    assert "このシステムに当てはめた、具体的な一文" in call["instructions"]
+    assert "断片にない要求は足さず" in call["instructions"]
     assert "適合" in result["limits"]
 
 

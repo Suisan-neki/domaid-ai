@@ -244,6 +244,27 @@ def test_a_plan_with_a_run_target_asks_for_and_returns_a_checked_trial():
     assert "trial" in model.calls[0]["schema"]["properties"]["tests"]["items"]["properties"]
 
 
+def test_a_note_on_a_usable_trial_is_returned_with_the_trial_and_the_rules_are_in_the_instructions():
+    answer = _cli_test(GOOD_TRIAL)
+    answer["tests"][0]["trial_note"] = "この試験では確かめない範囲：医師による表示"
+    model = FakeModel(answer)
+    result = plan(
+        PlanRequest.model_validate({"system": SYSTEM, "findings": finding_ids("f1"), "run": RUN}), model
+    )
+    assert result["tests"][0]["trial"]["entrypoint"] == "monshin.py"
+    assert result["tests"][0]["trial_note"] == "この試験では確かめない範囲：医師による表示"
+    instructions = model.calls[0]["instructions"]
+    # 麦漆の実行と対応づけの規則を、案を作る側に伝える（伝えないと、設定を作れない案や、要求と関係の薄い条件だけの対応になる）。
+    for rule in (
+        "操作1回",
+        "読み出し1回",
+        "payload.answers",
+        "method が同じもの",
+        "exit_code の条件は対応づけられません",
+    ):
+        assert rule in instructions, rule
+
+
 def test_a_plan_without_a_run_target_keeps_the_old_shape():
     model = FakeModel(_cli_test(None))
     result = plan(PlanRequest.model_validate({"system": SYSTEM, "findings": finding_ids("f1")}), model)
