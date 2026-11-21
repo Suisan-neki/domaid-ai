@@ -51,6 +51,12 @@ def test_citations_are_filled_from_the_ingest_record_not_by_the_model(corpus):
     # 候補の文は、断片の言い回しのままではなく、このシステムに当てはめた具体的な文にさせる。断片にない要求は足させない。
     assert "このシステムに当てはめた、具体的な一文" in call["instructions"]
     assert "断片にない要求は足さず" in call["instructions"]
+    # 質問は、答えで試験の期待する結果が変わることだけに絞らせる。
+    assert (
+        "期待する結果（誰に何を表示するか、どの入力を受け付けるか など）が変わることだけ"
+        in call["instructions"]
+    )
+    assert "多くとも3件" in call["instructions"]
     assert "適合" in result["limits"]
 
 
