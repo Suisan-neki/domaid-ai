@@ -48,8 +48,12 @@ RUN_INSTRUCTIONS = """
 - 試験用の値は {{test_value}} と書きます。麦漆が試行ごとに架空の値を作って、args・readback の args・checks の text の同じ位置に入れます。
 - storage は、操作の後に麦漆が直接読み出すファイル（作業ディレクトリからの相対パス）です。読み出さないときは null にします。
 - readback は、操作の後に別のプロセスで同じアプリの読み出しの機能を動かすときの entrypoint と args です（例：別の職員として一覧を表示する）。使わないときは null にします。
+- 一つの試験で麦漆が動かすのは、操作1回（entrypoint と args）と、その後の読み出し1回（readback）だけです。複数の利用者や複数の入力で確かめたい候補でも trial を null にせず、候補の要求に反する動きが起きていれば最も直接に観測できる組み合わせを一つ選んで trial を書きます。steps と pass も、その一つの組み合わせで行う操作と観測だけにします。選ばなかった組み合わせは実行されないので、trial_note に「この試験では確かめない範囲」として書きます。
+- 期待する動作（誰に何が見えてよいか、どの入力を受け付けるかなど）は、payload.answers（開発者がヒアリングで答えた内容）に従います。answers にもコードの抜粋にもない期待は補わず、その候補は trial を null にして trial_note に足りない情報を書きます。
 - checks は判定の条件です。method は exit_code・stdout・stderr・stored_file・readback_output のどれかで、exit_code の expect は zero か nonzero、それ以外は contains か not_contains と text を書きます。exit_code だけで判定する設定は書きません。id は c1, c2… とします。
 - links は、この試験の finding_ids のそれぞれを、どの判定条件の id で確かめるかの対応です。pass に書いた条件と checks が同じことを確かめるように書きます。
+- 麦漆は、links で候補に対応づけた判定条件だけでその候補の合否を決めます。対応づけるのは、候補の要求が守られているかどうかで結果が変わる条件です。操作の準備ができたことを確かめるだけの条件（例：試験の値を保存できた）だけを対応づけると、要求に反していても満たした扱いになるので、そうしません。
+- 一つの候補に対応づける判定条件は、method が同じものにそろえます（麦漆は、最初の条件と method が違う条件を対応から外します）。exit_code の条件は対応づけられません（対応の最初が exit_code の設定は、麦漆が捨てます）。
 - 試験の設定を書いても、実行した・確認できたとは書きません。設定は人が了承してから麦漆が実行します。"""
 
 TRIAL_METHODS = ("exit_code", "stdout", "stderr", "stored_file", "readback_output")
@@ -220,7 +224,9 @@ def _safe_relative(path: str) -> bool:
 
 
 def _trial(item: dict[str, Any], finding_ids: list[str], run: RunTarget) -> tuple[dict[str, Any] | None, str]:
-    """モデルの試験の設定を検査する。使えない設定は捨て、理由を返す（案そのものは返す）。"""
+    """モデルの試験の設定を検査する。使えない設定は捨て、理由を返す（案そのものは返す）。
+
+    使える設定に付いた注記（この試験では確かめない範囲）は、設定と一緒に返す。"""
     raw = item.get("trial")
     if not isinstance(raw, dict):
         return None, _text(item.get("trial_note"), 1000) or "試験の設定はありません"
@@ -287,7 +293,7 @@ def _trial(item: dict[str, Any], finding_ids: list[str], run: RunTarget) -> tupl
         "readback": readback,
         "checks": checks,
         "links": links,
-    }, ""
+    }, (_text(item["trial_note"], 1000) if str(item.get("trial_note") or "").strip() else "")
 
 
 def plan(request: PlanRequest, model: Model) -> dict[str, Any]:
