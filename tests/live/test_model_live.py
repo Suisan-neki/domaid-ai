@@ -1,4 +1,4 @@
-"""実際のOpenAI APIを使う試験。既定では実行しない（DOMAID_AI_LIVE=1 のときだけ）。
+"""実際のモデルのAPI（DOMAID_AI_PROVIDER で選んだ OpenAI か Anthropic）を使う試験。既定では実行しない（DOMAID_AI_LIVE=1 のときだけ）。
 
 決定的な試験と分ける。送るのは公開文書の断片と架空のデータだけ。応答の内容の良し悪しは判定せず、
 ①照合・②試験範囲の案・②結果の説明の3経路が、サーバーの検証を通った形で1件以上返ることを確かめる。
@@ -13,7 +13,7 @@ import pytest
 from domaid_ai import corpus as corpus_module
 from domaid_ai.config import ModelConfig
 from domaid_ai.dialogue import ExplainRequest, TurnRequest, explain, turn
-from domaid_ai.llm import OpenAIModel
+from domaid_ai.llm import create_model
 from domaid_ai.scan import ScanRequest, scan
 
 pytestmark = pytest.mark.skipif(os.environ.get("DOMAID_AI_LIVE") != "1", reason="DOMAID_AI_LIVE=1 のときだけ")
@@ -29,8 +29,8 @@ SYSTEM = (
 
 def model():
     config = ModelConfig.from_env()
-    assert config, "DOMAID_AI_MODEL を設定してください"
-    return OpenAIModel(config)
+    assert config, "DOMAID_AI_PROVIDER か DOMAID_AI_MODEL を設定してください"
+    return create_model(config)
 
 
 def keep(name, result):

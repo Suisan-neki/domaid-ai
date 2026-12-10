@@ -1,6 +1,6 @@
 # domaid-ai
 
-[domaid](https://github.com/Suisan-neki/domaid)に組み込むAIエージェント。OpenAI APIを使う。
+[domaid](https://github.com/Suisan-neki/domaid)に組み込むAIエージェント。モデルは Claude（Anthropic API）か OpenAI API を、運営者が環境変数で選ぶ。
 
 1. **ガイドラインとの照合**：システムの説明（構成・コードの抜粋）を、取り込んだガイドライン・規制・セキュリティの公開基準と照らし、該当しうる要求・確かめ方・未確認の点を、出典（文書・ページ・取得した文書のSHA-256）つきで返す。
 2. **対話による試験範囲の決定と結果の説明**：開発者の不安から、domaidの「確かめる部分」の下書きを作る。domaidの試験結果を受け取り、domaidが観測したこと・未確認のことを分けて説明する。
@@ -52,7 +52,33 @@ uv run domaid-ai sources   # 「未取り込み」の文書が残っていない
 uv run domaid-ai ingest provider-security-main --file ./01gl_20250328.pdf
 ```
 
-サーバーは運営者が環境変数で設定して起動する。モデル名は推測で補わず、未設定なら照合・対話は「未設定」と返す。
+サーバーは運営者が環境変数で設定して起動する。モデルが未設定なら照合・対話は「未設定」と返す。
+
+Claude を使う場合は `DOMAID_AI_PROVIDER=anthropic` を指定する。キーは `ANTHROPIC_API_KEY` から読む（コマンドの引数や設定ファイルには書かない）。
+
+```sh
+export ANTHROPIC_API_KEY   # 値はシェルの履歴に残らない方法で設定する（下の「キーの渡し方」）
+DOMAID_AI_TOKEN=<16文字以上の共有トークン> \
+DOMAID_AI_PROVIDER=anthropic \
+uv run domaid-ai serve
+```
+
+| 環境変数 | 既定 | 意味 |
+| --- | --- | --- |
+| `DOMAID_AI_PROVIDER` | なし（OpenAI として扱う） | `anthropic` か `openai` |
+| `DOMAID_AI_MODEL` | anthropic では `claude-opus-5-5`。openai では既定なし（未設定） | モデル名。差し替えられる（例：`claude-sonnet-5-5`） |
+| `DOMAID_AI_EFFORT` | `high` | anthropic だけ。`low`・`medium`・`high`・`xhigh`・`max` |
+| `DOMAID_AI_BASE_URL` | `https://api.anthropic.com` か `https://api.openai.com/v1` | 接続先 |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | なし | 選んだ提供元のキー。ほかの提供元のキーでは代用しない |
+| `DOMAID_AI_AUTH=proxy` | なし | プロキシが認証を付ける場合に、キーの代わりに指定する |
+
+既定のモデルを Claude Opus 5.5 にした理由：照合とコードをたどる往復は、引用や根拠の行をサーバーが検証し、外れた応答は返さないので、モデルの読み違いはそのまま失敗と再実行の費用になる。Opus 5.5 は現行の Opus で、Opus 5 より単価が低い（入力 $4・出力 $20／100万トークン、2026-12 時点）。費用を下げたいときは `DOMAID_AI_MODEL=claude-sonnet-5-5`（入力 $2・出力 $10）や `DOMAID_AI_EFFORT=medium` に変える。Opus 5.5 の effort の既定は medium だが、読み違いの費用が大きいので high を指定している。品質と費用の比較はまだ実際のモデルで測っていない。
+
+Claude では、断り（`stop_reason: "refusal"`）のときに API 側で既定の代わりのモデルへ回す設定（`fallbacks: "default"`）を付けて送る。代わりのモデルが答えたときは、呼び出しの記録の `response_model` がそのモデルの名前になる。断りと出力の上限での打ち切りは、本文を含めずに理由だけを返すエラーにする。
+
+`DOMAID_AI_PROVIDER` を省くと、これまでどおり OpenAI として扱い、`DOMAID_AI_MODEL` が無ければ未設定とする（OpenAI のモデル名は推測で補わない）。`DOMAID_AI_MODEL` が `claude-` で始まるのに提供元を省いたときは、OpenAI へ送らずに起動を止める。
+
+OpenAI を使う場合：
 
 ```sh
 DOMAID_AI_TOKEN=<16文字以上の共有トークン> \
@@ -61,11 +87,18 @@ OPENAI_API_KEY=<キー> \
 uv run domaid-ai serve
 ```
 
+### キーの渡し方
+
+キーをチャット・Issue・PR・コード・コミットに書かない。
+
+- Claude Code のクラウド環境：環境の設定（Project settings → Cloud environment → 選んだ環境の歯車）の環境変数に `ANTHROPIC_API_KEY=<キー>` を本人が入力する。新しいセッションから読まれる。`api.anthropic.com` には Network secret（プロキシが認証を付ける仕組み）を使えないので、`DOMAID_AI_AUTH=proxy` は使えない。環境変数に置いたキーは、その環境を使う人とセッション内のコマンドから読めるので、使う範囲を絞ったキー（専用のワークスペース、使用量の上限）を作ることを勧める。
+- 手元：`read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY` のように、画面とシェルの履歴に残らない方法で設定する。
+
 2026年12月に mugiurushi-ai から domaid-ai へ改名した。環境変数は `MUGIURUSHI_AI_*` から `DOMAID_AI_*` に、共有トークンのヘッダーは `X-Mugiurushi-AI-Token` から `X-Domaid-AI-Token` に変わった。旧名の環境変数は読み替えず、設定されていればコマンドは新しい名前を示して止まる。
 
 プロキシが `api.openai.com` への認証を付ける環境（Claude Code の Network secret など）では、`OPENAI_API_KEY` の代わりに `DOMAID_AI_AUTH=proxy` を指定する。
 
-送るのは公開文書の断片、開発者が書いた説明、domaidが送るコードの抜粋（非公開のリポジトリは、利用者がdomaidの送る前の確認で選んだ場合だけ）、domaidの結果の文と状態で、実在の人の個人情報・生のログ・認証情報は送らない。`store=False` は Responses の応答を保存させない設定で、不正利用の監視のためのログなどほかの保存は止めない（[docs/design.md](docs/design.md)「送るデータ」）。
+送るのは公開文書の断片、開発者が書いた説明、domaidが送るコードの抜粋（非公開のリポジトリは、利用者がdomaidの送る前の確認で選んだ場合だけ）、domaidの結果の文と状態で、実在の人の個人情報・生のログ・認証情報は送らない。OpenAI での `store=False` は Responses の応答を保存させない設定で、不正利用の監視のためのログなどほかの保存は止めない。Anthropic へ送った内容の保存は Anthropic の方針に従う（[docs/design.md](docs/design.md)「送るデータ」）。
 
 ## 確認
 
@@ -75,4 +108,4 @@ uv run ruff format --check .
 uv run pytest
 ```
 
-試験は偽のモデルと架空の文書で行う。実際のOpenAI APIを使う試験（`tests/live`）は `DOMAID_AI_LIVE=1` のときだけ実行する。
+試験は偽のモデルと架空の文書で行う。実際のモデルのAPIを使う試験（`tests/live`、`DOMAID_AI_PROVIDER` で選んだ提供元）は `DOMAID_AI_LIVE=1` のときだけ実行する。

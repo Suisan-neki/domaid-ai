@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         import uvicorn
 
-        from .llm import OpenAIModel
+        from .llm import create_model
         from .server import create_app
 
         token = os.environ.get("DOMAID_AI_TOKEN", "")
@@ -75,11 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         except ConfigError as error:
             print(error, file=sys.stderr)
             return 2
-        model = OpenAIModel(config) if config else None
+        model = create_model(config) if config else None
         note = (
             ""
             if config
-            else "運営者が DOMAID_AI_MODEL と認証（OPENAI_API_KEY または DOMAID_AI_AUTH=proxy）を設定する必要があります。"
+            else "運営者が DOMAID_AI_PROVIDER・DOMAID_AI_MODEL と認証（ANTHROPIC_API_KEY・OPENAI_API_KEY、または DOMAID_AI_AUTH=proxy）を設定する必要があります。"
         )
         try:
             app = create_app(token=token, corpus=corpus, model=model, model_note=note)
