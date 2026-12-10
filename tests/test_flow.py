@@ -1,9 +1,9 @@
 import pytest
 
-from mugiurushi_ai import corpus as corpus_module
-from mugiurushi_ai.flow import AskRequest, FlowError, PlanRequest, ask, plan
-from mugiurushi_ai.llm import FakeModel
-from mugiurushi_ai.scan import ScanRequest, priority, scan
+from domaid_ai import corpus as corpus_module
+from domaid_ai.flow import AskRequest, FlowError, PlanRequest, ask, plan
+from domaid_ai.llm import FakeModel
+from domaid_ai.scan import ScanRequest, priority, scan
 
 SYSTEM = {
     "summary": "架空の診療所のタスク管理。職員がログインして患者ごとのタスクを追加する。",
@@ -254,7 +254,7 @@ def test_a_note_on_a_usable_trial_is_returned_with_the_trial_and_the_rules_are_i
     assert result["tests"][0]["trial"]["entrypoint"] == "monshin.py"
     assert result["tests"][0]["trial_note"] == "この試験では確かめない範囲：医師による表示"
     instructions = model.calls[0]["instructions"]
-    # 麦漆の実行と対応づけの規則を、案を作る側に伝える（伝えないと、設定を作れない案や、要求と関係の薄い条件だけの対応になる）。
+    # domaidの実行と対応づけの規則を、案を作る側に伝える（伝えないと、設定を作れない案や、要求と関係の薄い条件だけの対応になる）。
     for rule in (
         "操作1回",
         "読み出し1回",

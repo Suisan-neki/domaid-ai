@@ -1,6 +1,6 @@
-"""麦漆が送る内容を、HTTPの入力からモデルの呼び出しの直前まで通す。
+"""domaidが送る内容を、HTTPの入力からモデルの呼び出しの直前まで通す。
 
-入力は、麦漆の試験が麦漆の実際の型と処理で作った本文の写し（tests/contract/mugiurushi）である。
+入力は、domaidの試験がdomaidの実際の型と処理で作った本文の写し（tests/contract/domaid）である。
 モデルだけを試験用の実装に置き換え、入力の検査、モデルへ渡す資料と指示、応答の参照の検査は、実際の処理を通す。
 """
 
@@ -13,16 +13,16 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from mugiurushi_ai import corpus as corpus_module
-from mugiurushi_ai import flow as flow_module
-from mugiurushi_ai import scan as scan_module
-from mugiurushi_ai.kinds import OBSERVATION_KINDS
-from mugiurushi_ai.llm import FakeModel
-from mugiurushi_ai.server import create_app
+from domaid_ai import corpus as corpus_module
+from domaid_ai import flow as flow_module
+from domaid_ai import scan as scan_module
+from domaid_ai.kinds import OBSERVATION_KINDS
+from domaid_ai.llm import FakeModel
+from domaid_ai.server import create_app
 
-CONTRACT = Path(__file__).parent / "contract" / "mugiurushi"
+CONTRACT = Path(__file__).parent / "contract" / "domaid"
 TOKEN = "t" * 32
-HEADERS = {"X-Mugiurushi-AI-Token": TOKEN}
+HEADERS = {"X-Domaid-AI-Token": TOKEN}
 GUIDE = """# 合成の認証の指針（試験用。実在の文書ではない）
 
 職員がログインするシステムは、説明のとおりに利用者を認証し、暗証を入力する欄の内容が画面に表示されないようにする。
@@ -35,7 +35,7 @@ def contract(name: str) -> dict:
 
 @pytest.fixture
 def login_corpus(corpus):
-    """麦漆の本文（説明なし、ログインのコードの抜粋）と語が重なる、架空の文書を足す。"""
+    """domaidの本文（説明なし、ログインのコードの抜粋）と語が重なる、架空の文書を足す。"""
     catalog = json.loads((corpus / "catalog.json").read_text(encoding="utf-8"))
     catalog["sources"][0]["documents"].append(
         {
@@ -86,15 +86,15 @@ def passage_of(corpus) -> str:
     return model.calls[0]["payload"]["passages"][0]["id"]
 
 
-def test_observation_kinds_have_the_same_names_and_support_as_mugiurushi():
+def test_observation_kinds_have_the_same_names_and_support_as_domaid():
     shared = {k["id"]: k["support"] for k in contract("observation-kinds.json")}
     assert OBSERVATION_KINDS == shared
-    # 画面とHTTPの観測は、麦漆と同じ名前で、判定に使えるものと記録だけのものを分ける。
+    # 画面とHTTPの観測は、domaidと同じ名前で、判定に使えるものと記録だけのものを分ける。
     assert shared["browser_attribute"] == shared["browser_header"] == "judged"
     assert shared["screen_structure"] == shared["http_exchanges"] == "recorded_only"
 
 
-def test_screens_sent_by_mugiurushi_reach_the_model_with_the_commit_and_the_images_kept_apart(login_corpus):
+def test_screens_sent_by_domaid_reach_the_model_with_the_commit_and_the_images_kept_apart(login_corpus):
     body = contract("scan-with-screens.json")
     sent = body["system"]["screens"]["records"][0]
     passage = passage_of(login_corpus)
@@ -317,9 +317,9 @@ def test_the_question_endpoint_refuses_screens_instead_of_passing_them_without_i
     assert model.calls[0]["payload"]["system"] == plain
 
 
-def test_investigation_rounds_sent_by_mugiurushi_reach_the_model_and_cited_lines_are_checked(login_corpus):
-    """麦漆が実際に送った往復の本文（1回目と2回目）を受け付け、2回目の資料の行を根拠にした懸念を返す。"""
-    from mugiurushi_ai.investigate import INSTRUCTIONS as INVESTIGATE_INSTRUCTIONS
+def test_investigation_rounds_sent_by_domaid_reach_the_model_and_cited_lines_are_checked(login_corpus):
+    """domaidが実際に送った往復の本文（1回目と2回目）を受け付け、2回目の資料の行を根拠にした懸念を返す。"""
+    from domaid_ai.investigate import INSTRUCTIONS as INVESTIGATE_INSTRUCTIONS
 
     first = contract("investigate-first-round.json")
     assert first["material"] == [] and first["operation"] == "患者の新規登録"
@@ -366,7 +366,7 @@ def test_investigation_rounds_sent_by_mugiurushi_reach_the_model_and_cited_lines
     )
     assert response.status_code == 200, response.text
     assert response.json()["concerns"][0]["evidence"] == [{"path": read["path"], "start": 2, "end": 2}]
-    # 送らないファイルは、理由だけが資料に入っている。中身は麦漆が送っていない。
+    # 送らないファイルは、理由だけが資料に入っている。中身はdomaidが送っていない。
     refused = [m for m in model.calls[0]["payload"]["material"] if m["kind"] == "refused"]
     assert refused and all("送らない" in m["reason"] for m in refused)
     # 返していない行を根拠にした懸念は、受け取らない。

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mugiurushi_ai import corpus as corpus_module
+from domaid_ai import corpus as corpus_module
 
 SYNTHETIC = """# 合成の安全管理ガイド（試験用。実在の文書ではない）
 

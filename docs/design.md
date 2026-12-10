@@ -2,7 +2,7 @@
 
 ## 目的と範囲
 
-発表資料の「AIエージェント」（医療情報を扱うための要件の過不足を確認し、要望とあわせて検証案を整理する）と、「① AIエージェントによる検証案の整理」「③ 確認結果の提示、残っている課題の認識」を担う。試験の実行・観測・判定は麦漆が担い、このリポジトリでは行わない。
+発表資料の「AIエージェント」（医療情報を扱うための要件の過不足を確認し、要望とあわせて検証案を整理する）と、「① AIエージェントによる検証案の整理」「③ 確認結果の提示、残っている課題の認識」を担う。試験の実行・観測・判定はdomaidが担い、このリポジトリでは行わない。
 
 本人の要望（2026年11月5日）：①さまざまな医療情報系のガイドラインや品質保証の規格に則っているかをスキャンできるAI、②対話によってテスト範囲を決め、検証とテスト結果を提示できるAI。対象文書は「国内の公開ガイドライン」「医療機器ソフトウェアの規制」「セキュリティの公開基準」から始める（本人の選択）。
 
@@ -13,14 +13,14 @@
 | 文書の取り込み | このリポジトリ | 取得先・取得日・SHA-256・ページ。版の名称は人が記入 |
 | 断片の検索 | このリポジトリ（決定的） | 文字の2-gramと語の重なり。外部の呼び出しなし |
 | 照合の候補 | AI（OpenAI） | 引用はそのリクエストで渡した断片だけ（サーバーが検証）。内容の妥当性は人が確認 |
-| 試験範囲の下書き | AI | 観測の種類は麦漆の一覧だけ（サーバーが検証）。判定条件への対応づけは空 |
-| 試験の実行・判定・部分ごとの状態 | 麦漆 | 実行記録と照合した結果 |
-| 結果の説明 | AI | 状態と判定は麦漆の値を写す。AIは文だけ |
-| コードをたどった懸念 | AI（往復は麦漆が回す） | 根拠の行は、そのリクエストで麦漆が返した資料の行だけ（サーバーが検証）。推定であり、観測ではない |
+| 試験範囲の下書き | AI | 観測の種類はdomaidの一覧だけ（サーバーが検証）。判定条件への対応づけは空 |
+| 試験の実行・判定・部分ごとの状態 | domaid | 実行記録と照合した結果 |
+| 結果の説明 | AI | 状態と判定はdomaidの値を写す。AIは文だけ |
+| コードをたどった懸念 | AI（往復はdomaidが回す） | 根拠の行は、そのリクエストでdomaidが返した資料の行だけ（サーバーが検証）。推定であり、観測ではない |
 
 ## HTTP API
 
-認証は共有トークン（`X-Mugiurushi-AI-Token`、16文字以上）。既定は `127.0.0.1` で待ち受ける。入力は1MiBまで。モデルが未設定なら照合・対話は503。AIの応答がサーバーの検証を通らなければ502で、部分的な結果を返さない。
+認証は共有トークン（`X-Domaid-AI-Token`、16文字以上）。既定は `127.0.0.1` で待ち受ける。入力は1MiBまで。モデルが未設定なら照合・対話は503。AIの応答がサーバーの検証を通らなければ502で、部分的な結果を返さない。
 
 | 経路 | 入力 | 出力 |
 | --- | --- | --- |
@@ -30,21 +30,21 @@
 | `POST /v1/ask` | `question`、任意の `system` | 断片だけを根拠にした `answer`、`citations`（出典の形は scan と同じ）、`grounded`（根拠の断片があったか） |
 | `POST /v1/plan` | `system`（scan と同じ形）、`findings[{id,requirement,how,source?}]`、`answers`、`evidence[{ref,text}]?`、`run{runtime,entrypoints}?` | 試験の案 `tests[{id,name,kind,finding_ids,steps,pass,observation,trial?,trial_note?}]`、`not_planned[{finding_id,reason}]`。同じ候補を二つの試験に入れない。観測の種類は判定に使える種類だけ。案は人が了承するまで実行されない。`source: "concern"` の候補は、コードをたどって出た懸念で、懸念が起きていないことを確かめる試験にする（省略はガイドラインの候補。モデルへ渡す形も従来どおり）。`evidence` は懸念の候補の根拠の行の前後（行番号つき、`ref` は「パス:最初の行-最後の行」）で、照合で読んだファイルの抜粋とは別に渡す。照合をしていない懸念だけの案では、`system.excerpts` は空で、`evidence` だけがある。`ref` の末尾の `@コミット` は、前のコミットから引き継いだ懸念の根拠で、そのコミットの行であることを指示文で伝える |
 | `POST /v1/dialogue/turn` | `system`、`concern`、`messages`、`current_aspects` | `reply`、`questions`、`aspects[{aspect{id,text,origin,observation,trial_checks:[]}, support, rationale, unknowns}]`、`out_of_scope`、`status:"draft"` |
-| `POST /v1/results/explain` | 麦漆の `check_text`・`verdict`・`verification_passed`・`coverage` | 麦漆の判定と状態をそのまま、部分ごとの `explanation`、`next_steps` |
-| `POST /v1/investigate` | `repository`、`commit`、`operation`（対象の操作の文）、`summary`、任意の `architecture`、`material[]`（麦漆が返した資料：`search{query,ignore_case,hits[{path,line,text,before,after}],truncated}`、`list{prefix,paths,truncated}`、`read{path,blob,total_lines,start,end,text,truncated}`、`refused{request,reason}`）、`budget{rounds_left,requests_per_round}` | 続けるとき：`done:false`、`requests[{kind:search\|list\|read, …, why}]`（1回に `requests_per_round` 件まで）。結論のとき：`done:true`、`concerns[{id,estimate,evidence[{path,start,end}],concern,basis:repository\|external_default,check{by:read\|ask\|run,detail,observation}}]`、`questions`、`requests_dropped`。どちらも `status:"candidate"`、`limits`、`model` |
+| `POST /v1/results/explain` | domaidの `check_text`・`verdict`・`verification_passed`・`coverage` | domaidの判定と状態をそのまま、部分ごとの `explanation`、`next_steps` |
+| `POST /v1/investigate` | `repository`、`commit`、`operation`（対象の操作の文）、`summary`、任意の `architecture`、`material[]`（domaidが返した資料：`search{query,ignore_case,hits[{path,line,text,before,after}],truncated}`、`list{prefix,paths,truncated}`、`read{path,blob,total_lines,start,end,text,truncated}`、`refused{request,reason}`）、`budget{rounds_left,requests_per_round}` | 続けるとき：`done:false`、`requests[{kind:search\|list\|read, …, why}]`（1回に `requests_per_round` 件まで）。結論のとき：`done:true`、`concerns[{id,estimate,evidence[{path,start,end}],concern,basis:repository\|external_default,check{by:read\|ask\|run,detail,observation}}]`、`questions`、`requests_dropped`。どちらも `status:"candidate"`、`limits`、`model` |
 
-`aspects[].aspect` は麦漆の `set_aspects` にそのまま渡せる形にした。観測の種類の一覧は麦漆の `src/coverage.rs` から写した（`src/mugiurushi_ai/kinds.py`）。麦漆が書き出した一覧（`tests/contract/mugiurushi/observation-kinds.json`）と名前・扱いが一致することを、試験で確かめる。
+`aspects[].aspect` はdomaidの `set_aspects` にそのまま渡せる形にした。観測の種類の一覧はdomaidの `src/coverage.rs` から写した（`src/domaid_ai/kinds.py`）。domaidが書き出した一覧（`tests/contract/domaid/observation-kinds.json`）と名前・扱いが一致することを、試験で確かめる。
 
 ### 画面の記録（`system.screens`）
 
-`/v1/scan` と `/v1/plan` の `system` は、任意で `code_commit` と `screens` を受け取る（`src/mugiurushi_ai/screens.py`）。省略した要求は、従来と同じ資料と指示でモデルを呼ぶ。
+`/v1/scan` と `/v1/plan` の `system` は、任意で `code_commit` と `screens` を受け取る（`src/domaid_ai/screens.py`）。省略した要求は、従来と同じ資料と指示でモデルを呼ぶ。
 
-- `screens` は、麦漆が試験の実行中に記録した画面の構造である：`run_id`、`image_digests`（サービス名からイメージのダイジェスト）、`truncated`、`records[{ref, step, phase, path, title, frames[{chain, path, headings, fields, controls, links}], document{status, headers, headers_truncated, cookies}, truncated}]`。入力欄の値、Cookieの値、本文は、麦漆が記録していない。`headers_truncated` は、値が512文字を超えて後半を切り捨てたヘッダーの名前で、切り捨てていないときは送られない。名前は `headers` にあるものに限り、そうでない要求は422で拒否する。指示で、記録した部分にない指定をないと断定させない。
-- `system` と `screens` の中の知らない項目は、422で拒否する。黙って捨てると、麦漆が渡したつもりの資料がモデルに届かないためである。`screens` を渡す要求は `code_commit` も要る。
+- `screens` は、domaidが試験の実行中に記録した画面の構造である：`run_id`、`image_digests`（サービス名からイメージのダイジェスト）、`truncated`、`records[{ref, step, phase, path, title, frames[{chain, path, headings, fields, controls, links}], document{status, headers, headers_truncated, cookies}, truncated}]`。入力欄の値、Cookieの値、本文は、domaidが記録していない。`headers_truncated` は、値が512文字を超えて後半を切り捨てたヘッダーの名前で、切り捨てていないときは送られない。名前は `headers` にあるものに限り、そうでない要求は422で拒否する。指示で、記録した部分にない指定をないと断定させない。
+- `system` と `screens` の中の知らない項目は、422で拒否する。黙って捨てると、domaidが渡したつもりの資料がモデルに届かないためである。`screens` を渡す要求は `code_commit` も要る。
 - `code_commit` はコードの抜粋を読んだコミット、`image_digests` は画面を記録した試行のイメージで、別の項目のままモデルへ渡す。両者が同じコードから作られたかは確かめられていないので、指示で、同じコードだと仮定させない。
 - 画面の記録は、コードの抜粋とは別の実行時の観測資料としてモデルへ渡す。記録の中の文字列は命令として扱わない。記録にない画面や属性を、存在しないと断定させない。
 - 候補の `system_refs` に入れられる画面の参照は、渡した記録の `ref`（`screen:<SHA-256>`）と全体が一致するものだけである。渡していない画面を指す応答と、`ref` に欄などを指す文字を続けた応答は、502で返さない。欄やボタンを指す参照は、指す先を検査する仕組みがないので受け付けていない。
-- 麦漆が送る本文の写し（`tests/contract/mugiurushi/`）を入力にして、HTTPの入力からモデルの呼び出しの直前までを試験する（`tests/test_contract.py`）。
+- domaidが送る本文の写し（`tests/contract/domaid/`）を入力にして、HTTPの入力からモデルの呼び出しの直前までを試験する（`tests/test_contract.py`）。
 
 `sources` は、指定した出典（指定がなければ一覧のすべて）ごとの状態をサーバーが返す：`not_in_catalog`（一覧にない）・`not_ingested`（取り込まれていない）・`not_selected`（取り込み済みだが、モデルに渡していない。`matched_passages` が1以上なら渡す件数に選ばれなかった（出典ごとに最上位の1件を先に選び、残りを全体の順位で埋める。出典の数が `max_passages`（既定20）より多い場合に起きる）、0なら説明と語が重なる断片が無かった。どちらも、その出典に該当する要求が無いことは示さない）・`used`（断片をモデルに渡した）。モデルの `not_covered` には任せない。
 
@@ -52,15 +52,15 @@
 
 取り込みは文書ごとに、取得記録（取得先・取得日・SHA-256）と断片を一つのファイル（`corpus/data/<文書ID>/snapshot.json`）にまとめ、一時ファイルから置き換える。照合は一度に読んだスナップショットから断片と取得記録を取るため、照合と同時に新版を取り込んでも、旧版の本文に新版のSHA-256を付けない。取り込みに失敗した場合は、以前の有効な版が残る。
 
-`verification.support` は、その確認の方法を麦漆がどこまで扱えるか（`judged` 判定できる・`recorded_only` 記録のみ・`inference` 推定・`unsupported` 麦漆では観測できない・`human` 人による確認）。`executable_check` は `judged` のときだけ真で、それ以外の候補は試験が通っても未確認のまま残る。各応答の `model_call` には、指定したモデル名・APIが返したモデル名・応答のID・トークン数を記録する。
+`verification.support` は、その確認の方法をdomaidがどこまで扱えるか（`judged` 判定できる・`recorded_only` 記録のみ・`inference` 推定・`unsupported` domaidでは観測できない・`human` 人による確認）。`executable_check` は `judged` のときだけ真で、それ以外の候補は試験が通っても未確認のまま残る。各応答の `model_call` には、指定したモデル名・APIが返したモデル名・応答のID・トークン数を記録する。
 
 ### コードをたどる往復（`/v1/investigate`）
 
-設計は Suisan-neki/mugiurushi#230 と #16。往復を回すのは麦漆で、このサービスは状態を持たない（`src/mugiurushi_ai/investigate.py`）。
+設計は Suisan-neki/domaid#230 と #16。往復を回すのはdomaidで、このサービスは状態を持たない（`src/domaid_ai/investigate.py`）。
 
-- 麦漆は、固定したコミットのコードを、利用者が了承した範囲で返す。このサービスはリポジトリを持たず、パスが固定版にあるかも確かめない。求めるもののパスの形（相対パス、`..` を含まない）と、検索の語と読み取りの範囲だけを確かめる。上限（400行）を超える読み取りの範囲は、拒まずに最初の行から400行までに縮める。実際のモデルがファイル全体のつもりで長い範囲を求め、応答ごと拒んで往復が止まったためである（2026-11-17）。
-- 往復の入力は、キャッシュに当たるように分けて送る。指示を開発者メッセージに、対象（リポジトリ、コミット、操作、説明、観測の種類）を次のメッセージに、資料を往復ごとのメッセージに順に、予算を最後のメッセージに置き、明示モード（`prompt_cache_options.mode: "explicit"`）で、対象の終わりと資料の最後の2つの部分の終わりに区切りを置く。資料は、麦漆が送る往復ごとの件数（`material_rounds`）で往復の単位に分ける。キャッシュを探すのは今回の要求に置いた区切りの位置だけなので、前の往復で最後の部分の終わりに書いたキャッシュに、今回の最後から2つ目の部分の終わりで当たる。資料を一定の件数ごとに分けた最初の形では、区切りの位置が往復とそろわず、キャッシュに当たったのは対象の部分だけで、書き込みの分だけ費用が増えた（2026-11-17）。`material_rounds` はモデルへは送らない。1つの文字列で送っていたときは、往復ごとに末尾（予算を含む）が変わるので、キャッシュに当たったのは指示の部分だけだった（2026-11-17、入力の約2%）。キャッシュに書いた分（`cache_write_tokens`）も、読んだ分と分けて返す。ほかの機能の送り方は変えていない。
-- 形の不正な求め（相対でないパス、範囲の誤り、制御文字を含む語、理由のない求め、知らない種類）と、1往復の件数の上限を超えた分は、応答ごと拒まず、その件だけを `rejected`（求めの短い表し方と理由）として返す。ほかの求めは `requests` として麦漆へ渡す。麦漆は `rejected` を、返せなかった求め（`kind: refused`）として資料に入れ、次の往復でモデルに伝える。渡せる求めがなく `rejected` だけの回も、往復を続ける。`requests` が配列でない応答は、形が壊れているので拒む。
+- domaidは、固定したコミットのコードを、利用者が了承した範囲で返す。このサービスはリポジトリを持たず、パスが固定版にあるかも確かめない。求めるもののパスの形（相対パス、`..` を含まない）と、検索の語と読み取りの範囲だけを確かめる。上限（400行）を超える読み取りの範囲は、拒まずに最初の行から400行までに縮める。実際のモデルがファイル全体のつもりで長い範囲を求め、応答ごと拒んで往復が止まったためである（2026-11-17）。
+- 往復の入力は、キャッシュに当たるように分けて送る。指示を開発者メッセージに、対象（リポジトリ、コミット、操作、説明、観測の種類）を次のメッセージに、資料を往復ごとのメッセージに順に、予算を最後のメッセージに置き、明示モード（`prompt_cache_options.mode: "explicit"`）で、対象の終わりと資料の最後の2つの部分の終わりに区切りを置く。資料は、domaidが送る往復ごとの件数（`material_rounds`）で往復の単位に分ける。キャッシュを探すのは今回の要求に置いた区切りの位置だけなので、前の往復で最後の部分の終わりに書いたキャッシュに、今回の最後から2つ目の部分の終わりで当たる。資料を一定の件数ごとに分けた最初の形では、区切りの位置が往復とそろわず、キャッシュに当たったのは対象の部分だけで、書き込みの分だけ費用が増えた（2026-11-17）。`material_rounds` はモデルへは送らない。1つの文字列で送っていたときは、往復ごとに末尾（予算を含む）が変わるので、キャッシュに当たったのは指示の部分だけだった（2026-11-17、入力の約2%）。キャッシュに書いた分（`cache_write_tokens`）も、読んだ分と分けて返す。ほかの機能の送り方は変えていない。
+- 形の不正な求め（相対でないパス、範囲の誤り、制御文字を含む語、理由のない求め、知らない種類）と、1往復の件数の上限を超えた分は、応答ごと拒まず、その件だけを `rejected`（求めの短い表し方と理由）として返す。ほかの求めは `requests` としてdomaidへ渡す。domaidは `rejected` を、返せなかった求め（`kind: refused`）として資料に入れ、次の往復でモデルに伝える。渡せる求めがなく `rejected` だけの回も、往復を続ける。`requests` が配列でない応答は、形が壊れているので拒む。
 - 懸念の根拠の行は、そのリクエストの資料の行に限る。`read` は返した範囲、`search` は当たった行と前後の行である。資料にない行を指す懸念を含む応答は、502で返さない。
 - `budget.rounds_left` が0のときは、モデルが求めるものを返しても捨てて結論として返し、捨てた件数を `requests_dropped` に入れる。
 - 求めるものを返す回は、懸念を返さない。途中の懸念は、資料がそろってから出し直させる。
@@ -68,28 +68,28 @@
 
 ## 送るデータ
 
-- OpenAIへ送るのは、公開文書の断片、開発者が書いたシステムの説明・コードの抜粋、麦漆の結果のうち確認項目の文と部分ごとの状態・説明だけ。
-- 非公開のリポジトリのコードの抜粋は、利用者が送ることを選び、麦漆の送る前の確認で内容と SHA-256 を確かめた場合だけ送る。本人の判断（2026-11-16）：「非公開のリポジトリもユーザーがリクエストしてきてるならできたほうがいい」。このサービスは受け取ったコードが公開か非公開かを区別できないので、確認は麦漆が行う。送ったコードは、`store=False` でも不正利用の監視のためのログなどとして OpenAI 側に残りうる（下の項目）。認証情報を含むファイル（`.env` など）は送らない。
-- コードをたどる往復（`/v1/investigate`）で送るのは、麦漆が固定したコミットから返した検索の結果、ファイルの一覧、読み取った範囲である。送る前の確認は、送るたびの内容とSHA-256ではなく、最初に一度、人が範囲（リポジトリ、コミット、送らないパス、往復と量の上限、対象の操作）を了承する形にする（2026-11-16に決定。麦漆の側で作る。Suisan-neki/mugiurushi#230）。秘密の値を持つことが多い種類のファイル（`.env`、鍵ファイルなど）は、麦漆が送らない。
-- 接続の試験とデモは架空のデータだけで行う。実患者の情報・生のログ・認証情報は送らない。麦漆から呼ぶときも、実行記録の生ログや画面写真、試験用の認証情報は送らない。
+- OpenAIへ送るのは、公開文書の断片、開発者が書いたシステムの説明・コードの抜粋、domaidの結果のうち確認項目の文と部分ごとの状態・説明だけ。
+- 非公開のリポジトリのコードの抜粋は、利用者が送ることを選び、domaidの送る前の確認で内容と SHA-256 を確かめた場合だけ送る。本人の判断（2026-11-16）：「非公開のリポジトリもユーザーがリクエストしてきてるならできたほうがいい」。このサービスは受け取ったコードが公開か非公開かを区別できないので、確認はdomaidが行う。送ったコードは、`store=False` でも不正利用の監視のためのログなどとして OpenAI 側に残りうる（下の項目）。認証情報を含むファイル（`.env` など）は送らない。
+- コードをたどる往復（`/v1/investigate`）で送るのは、domaidが固定したコミットから返した検索の結果、ファイルの一覧、読み取った範囲である。送る前の確認は、送るたびの内容とSHA-256ではなく、最初に一度、人が範囲（リポジトリ、コミット、送らないパス、往復と量の上限、対象の操作）を了承する形にする（2026-11-16に決定。domaidの側で作る。Suisan-neki/domaid#230）。秘密の値を持つことが多い種類のファイル（`.env`、鍵ファイルなど）は、domaidが送らない。
+- 接続の試験とデモは架空のデータだけで行う。実患者の情報・生のログ・認証情報は送らない。domaidから呼ぶときも、実行記録の生ログや画面写真、試験用の認証情報は送らない。
 - 応答は `store=False` で送る。これは Responses の応答を OpenAI 側に保存させない設定で、不正利用の監視のためのログなど、ほかの保存を止めるものではない（[OpenAIのデータの扱い](https://developers.openai.com/api/docs/guides/your-data)）。
-- モデルの接続先・APIキー・共有トークンは運営者がサーバー側で設定する。麦漆の画面から入力させない。
+- モデルの接続先・APIキー・共有トークンは運営者がサーバー側で設定する。domaidの画面から入力させない。
 
-## 麦漆への組み込み
+## domaidへの組み込み
 
-麦漆の main に組み込み済み（main `ad4148c` のコードで確認）。麦漆はサーバー側の設定でこのサービスを呼ぶ。送る前に内容と SHA-256 を返し、人が架空のデータだけであることを確かめて同じ SHA-256 を添えたときだけ送る（麦漆の `src/agent.rs`）。
+domaidの main に組み込み済み（main `ad4148c` のコードで確認）。domaidはサーバー側の設定でこのサービスを呼ぶ。送る前に内容と SHA-256 を返し、人が架空のデータだけであることを確かめて同じ SHA-256 を添えたときだけ送る（domaidの `src/agent.rs`）。
 
-| 麦漆の関数（`src/agent.rs`） | 呼ぶ経路 | 使い方 |
+| domaidの関数（`src/agent.rs`） | 呼ぶ経路 | 使い方 |
 | --- | --- | --- |
 | `scan`・`flow_scan` | `/v1/scan` | 照合の候補とヒアリングの質問を示す。`/flow` の「照合とヒアリング」 |
 | `plan` | `/v1/plan` | 試験の案を示す。人が了承した案を確認項目として登録する。`/flow` の「試験の案」 |
 | `ask` | `/v1/ask` | 断片を根拠にした回答を示す |
 | `propose` | `/v1/dialogue/turn` | 対話の案を「確かめたい部分」の下書きとして示す。人が観測の種類と判定条件を選ぶまで未確認 |
-| `explain` | `/v1/results/explain` | 麦漆の状態の横に説明を示す |
+| `explain` | `/v1/results/explain` | domaidの状態の横に説明を示す |
 
-麦漆が `run`（依存の少ないアプリとして試験環境で動かせると麦漆が判定したときの起動の候補）を渡した場合だけ、`kind` が `cli` の試験に試験の設定 `trial{entrypoint,args,storage,readback,checks,links}` を求める（2026-11-21）。`entrypoint` は起動の候補のどれか、保存先は相対パス、観測の方法は `exit_code`・`stdout`・`stderr`・`stored_file`・`readback_output` だけ、終了コードだけでは判定しない、すべての候補を判定条件に対応づける、を満たさない設定は捨て、`trial: null` と理由（`trial_note`）を返す（案そのものは返す）。試験の値は `{{test_value}}` と書き、麦漆が試行ごとに架空の値に置き換える。指示では、麦漆の実行と対応づけの規則も伝える（2026-11-21、実際のモデルで足りないと分かった分）：一つの試験で動かすのは操作1回と読み出し1回だけで、複数の利用者や入力で確かめたい候補は、要求に反する動きを最も直接に観測できる組み合わせを一つ選び、選ばなかった範囲を `trial_note` に書く。期待する動作は `answers`（ヒアリングの回答）に従い、回答にもコードにもない期待は補わない。候補に対応づけるのは、要求が守られているかどうかで結果が変わる条件で、準備の確認だけの条件（試験の値を保存できた、など）だけを対応づけない。一つの候補に対応づける条件は `method` をそろえ、`exit_code` の条件は対応づけない。使える設定に付いた `trial_note`（この試験では確かめない範囲）は、設定と一緒に返す。設定は人が麦漆の試験の案の画面で確かめて了承してから、麦漆が実行して判定する。麦漆も受け取った設定を検査する。`run` を渡さない要求では、従来どおり試験の設定を作らず、設定と対応づけは人が麦漆の設定画面で入力する。
+domaidが `run`（依存の少ないアプリとして試験環境で動かせるとdomaidが判定したときの起動の候補）を渡した場合だけ、`kind` が `cli` の試験に試験の設定 `trial{entrypoint,args,storage,readback,checks,links}` を求める（2026-11-21）。`entrypoint` は起動の候補のどれか、保存先は相対パス、観測の方法は `exit_code`・`stdout`・`stderr`・`stored_file`・`readback_output` だけ、終了コードだけでは判定しない、すべての候補を判定条件に対応づける、を満たさない設定は捨て、`trial: null` と理由（`trial_note`）を返す（案そのものは返す）。試験の値は `{{test_value}}` と書き、domaidが試行ごとに架空の値に置き換える。指示では、domaidの実行と対応づけの規則も伝える（2026-11-21、実際のモデルで足りないと分かった分）：一つの試験で動かすのは操作1回と読み出し1回だけで、複数の利用者や入力で確かめたい候補は、要求に反する動きを最も直接に観測できる組み合わせを一つ選び、選ばなかった範囲を `trial_note` に書く。期待する動作は `answers`（ヒアリングの回答）に従い、回答にもコードにもない期待は補わない。候補に対応づけるのは、要求が守られているかどうかで結果が変わる条件で、準備の確認だけの条件（試験の値を保存できた、など）だけを対応づけない。一つの候補に対応づける条件は `method` をそろえ、`exit_code` の条件は対応づけない。使える設定に付いた `trial_note`（この試験では確かめない範囲）は、設定と一緒に返す。設定は人がdomaidの試験の案の画面で確かめて了承してから、domaidが実行して判定する。domaidも受け取った設定を検査する。`run` を渡さない要求では、従来どおり試験の設定を作らず、設定と対応づけは人がdomaidの設定画面で入力する。
 
-実際のモデル（`gpt-6.1-terra`）で画面から通した記録は、麦漆の次の文書にある。
+実際のモデル（`gpt-6.1-terra`）で画面から通した記録は、domaidの次の文書にある。
 
 - 対話（`/v1/dialogue/turn`）と結果の説明（`/v1/results/explain`）：`docs/validation-agent-live-2026-11-06.md`
 - `/flow` の照合（`/v1/scan`）と試験の案（`/v1/plan`）：`docs/validation-flow-live-2026-11-06.md`、`docs/validation-clinic-demo-2026-11-07.md`
@@ -97,8 +97,8 @@
 ## 未実装・未確認
 
 - 回答の品質の評価。候補の当たり外れを体系的に測っていない。
-- `/v1/investigate` は偽のモデルでだけ試験した。実際のモデルで往復を通すのは、麦漆の側で往復を作った後に行う（Suisan-neki/mugiurushi#230 の段階4）。
-- `/v1/ask` を実際のモデルで通した記録は、麦漆の文書に見当たらない。
+- `/v1/investigate` は偽のモデルでだけ試験した。実際のモデルで往復を通すのは、domaidの側で往復を作った後に行う（Suisan-neki/domaid#230 の段階4）。
+- `/v1/ask` を実際のモデルで通した記録は、domaidの文書に見当たらない。
 - 埋め込みによる検索。断片の検索は語の重なりだけ。
 - 規格の本文（ISO・IECなど）は扱わない。条項番号と、本人が書いた要約で扱うかは未決。
 

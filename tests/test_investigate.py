@@ -8,12 +8,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from mugiurushi_ai.investigate import INSTRUCTIONS, MAX_READ_LINES, MAX_REQUESTS
-from mugiurushi_ai.llm import FakeModel
-from mugiurushi_ai.server import create_app
+from domaid_ai.investigate import INSTRUCTIONS, MAX_READ_LINES, MAX_REQUESTS
+from domaid_ai.llm import FakeModel
+from domaid_ai.server import create_app
 
 TOKEN = "t" * 32
-HEADERS = {"X-Mugiurushi-AI-Token": TOKEN}
+HEADERS = {"X-Domaid-AI-Token": TOKEN}
 COMMIT = "a" * 40
 BLOB = "b" * 40
 
@@ -225,7 +225,7 @@ def test_concerns_with_an_unknown_way_to_check_are_refused(bad):
     ],
 )
 def test_a_request_the_service_cannot_pass_on_is_rejected_alone_with_its_reason(bad):
-    # 渡せない求めがあっても応答ごと拒まず、その件だけを理由とともに返す。ほかの求めは麦漆へ渡す。
+    # 渡せない求めがあっても応答ごと拒まず、その件だけを理由とともに返す。ほかの求めはdomaidへ渡す。
     response, _ = post(
         request(budget={"rounds_left": 3, "requests_per_round": MAX_REQUESTS}),
         answer(done=False, requests=[*bad, search("national_id")]),

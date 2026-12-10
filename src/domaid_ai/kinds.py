@@ -1,8 +1,8 @@
-"""麦漆の観測の種類（mugiurushi の src/coverage.rs の ObservationKind と support）。
+"""domaidの観測の種類（domaid の src/coverage.rs の ObservationKind と support）。
 
-AIの試験範囲の案は、この一覧の種類だけを使う。麦漆側でも登録時に検査する。
-写した元: Suisan-neki/mugiurushi の src/coverage.rs。麦漆の側が一覧を tests/contract/agent/observation-kinds.json に
-書き出し、同じファイルをこのリポジトリの tests/contract/mugiurushi/ に置く。名前と扱いがそのファイルと
+AIの試験範囲の案は、この一覧の種類だけを使う。domaid側でも登録時に検査する。
+写した元: Suisan-neki/domaid の src/coverage.rs。domaidの側が一覧を tests/contract/agent/observation-kinds.json に
+書き出し、同じファイルをこのリポジトリの tests/contract/domaid/ に置く。名前と扱いがそのファイルと
 一致することを tests/test_contract.py で確かめる。
 """
 
@@ -44,22 +44,22 @@ OBSERVATION_KINDS: dict[str, str] = {
 
 HUMAN = "human"
 
-# 麦漆がその方法でどこまで扱えるか。executable は、麦漆の試験で観測して判定できる場合だけ真。
+# domaidがその方法でどこまで扱えるか。executable は、domaidの試験で観測して判定できる場合だけ真。
 SUPPORT_LABELS = {
-    JUDGED: "麦漆の試験で観測し、判定できる",
-    RECORDED_ONLY: "麦漆の記録に残るが、判定には使えない",
+    JUDGED: "domaidの試験で観測し、判定できる",
+    RECORDED_ONLY: "domaidの記録に残るが、判定には使えない",
     INFERENCE: "推定（実行の観測ではない）",
-    UNSUPPORTED: "麦漆では観測できない",
-    HUMAN: "人による確認（麦漆の判定ではない）",
+    UNSUPPORTED: "domaidでは観測できない",
+    HUMAN: "人による確認（domaidの判定ではない）",
 }
 
 
 def support_of(method: str) -> str:
-    """確認の方法が、麦漆でどこまで扱えるか。人による方法は human。"""
+    """確認の方法が、domaidでどこまで扱えるか。人による方法は human。"""
     return OBSERVATION_KINDS.get(method, HUMAN)
 
 
-# 照合（scan）で、麦漆の観測では確かめられない確認の方法。
+# 照合（scan）で、domaidの観測では確かめられない確認の方法。
 HUMAN_METHODS = {
     "document_review": "文書・手順書の確認（人）",
     "interview": "担当者への確認（人）",

@@ -1,7 +1,7 @@
 import pytest
 
-from mugiurushi_ai.dialogue import DialogueError, ExplainRequest, TurnRequest, explain, turn
-from mugiurushi_ai.llm import FakeModel
+from domaid_ai.dialogue import DialogueError, ExplainRequest, TurnRequest, explain, turn
+from domaid_ai.llm import FakeModel
 
 TURN = {"system": "OpenEMRでSOAPを保存する", "concern": "診療データは意図した場所に正しく保存される？"}
 
@@ -12,9 +12,9 @@ def aspect(
     return {"text": text, "observation": observation, "rationale": "保存先を直接読む", "unknowns": []}
 
 
-def test_draft_aspects_have_no_links_and_match_mugiurushi_set_aspects(corpus):
+def test_draft_aspects_have_no_links_and_match_domaid_set_aspects(corpus):
     answer = {
-        "reply": "保存先とログを分けて確かめます。外部送信は麦漆では観測できません。",
+        "reply": "保存先とログを分けて確かめます。外部送信はdomaidでは観測できません。",
         "questions": ["本番の保存先はどこですか？"],
         "aspects": [aspect(), aspect("外部へ診療データが送信されない", "external_destination"), aspect()],
         "out_of_scope": [{"text": "本番環境の保存", "reason": "試験環境だけを扱う"}],
@@ -25,7 +25,7 @@ def test_draft_aspects_have_no_links_and_match_mugiurushi_set_aspects(corpus):
     assert len(result["aspects"]) == 2, "同じ文の案は1件にまとめる"
     first = result["aspects"][0]["aspect"]
     assert set(first) == {"id", "text", "origin", "observation", "trial_checks"}
-    assert first["trial_checks"] == [], "判定条件への対応づけは人が麦漆で選ぶ"
+    assert first["trial_checks"] == [], "判定条件への対応づけは人がdomaidで選ぶ"
     assert "未確認" in first["origin"]
     assert result["aspects"][1]["support"] == "unsupported"
     kinds = {k["id"] for k in model.calls[0]["payload"]["observation_kinds"]}
@@ -63,7 +63,7 @@ COVERAGE = {
                 "text": "DBに保存される",
                 "observation_label": "DBの行",
                 "status": "observed",
-                "status_label": "麦漆が観測した",
+                "status_label": "domaidが観測した",
                 "detail": "判定条件 soap-row: 期待どおり",
             },
             {
@@ -79,10 +79,10 @@ COVERAGE = {
 }
 
 
-def test_explanation_keeps_mugiurushi_statuses_and_only_adds_text():
+def test_explanation_keeps_domaid_statuses_and_only_adds_text():
     answer = {
         "summary": "保存は確認、外部送信は未確認",
-        # 説明の文で「確認できた」と書いても、状態は麦漆の値のまま返す。
+        # 説明の文で「確認できた」と書いても、状態はdomaidの値のまま返す。
         "aspects": [
             {"id": "p1", "explanation": "DBの行を読み出した"},
             {"id": "p2", "explanation": "確認できた"},

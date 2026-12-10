@@ -1,12 +1,12 @@
-# mugiurushi-ai
+# domaid-ai
 
-[麦漆（mugiurushi）](https://github.com/Suisan-neki/mugiurushi)に組み込むAIエージェント。OpenAI APIを使う。
+[domaid](https://github.com/Suisan-neki/domaid)に組み込むAIエージェント。OpenAI APIを使う。
 
 1. **ガイドラインとの照合**：システムの説明（構成・コードの抜粋）を、取り込んだ医療情報系のガイドライン・医療機器ソフトウェアの規制・セキュリティの公開基準と照らし、該当しうる要求・確かめ方・未確認の点を、出典（文書・ページ・取得した文書のSHA-256）つきで返す。
-2. **対話による試験範囲の決定と結果の説明**：開発者の不安から、麦漆の「確かめる部分」の下書きを作る。麦漆の試験結果を受け取り、麦漆が観測したこと・未確認のことを分けて説明する。
-3. **コードをたどった懸念**：対象の操作（例：患者の新規登録）を出発点に、麦漆が固定したコミットから返す検索の結果と読み取った範囲を使って、処理の推定と懸念を、根拠の行と確かめ方つきで返す。検索と読み取りの往復は麦漆が回す（`POST /v1/investigate`）。
+2. **対話による試験範囲の決定と結果の説明**：開発者の不安から、domaidの「確かめる部分」の下書きを作る。domaidの試験結果を受け取り、domaidが観測したこと・未確認のことを分けて説明する。
+3. **コードをたどった懸念**：対象の操作（例：患者の新規登録）を出発点に、domaidが固定したコミットから返す検索の結果と読み取った範囲を使って、処理の推定と懸念を、根拠の行と確かめ方つきで返す。検索と読み取りの往復はdomaidが回す（`POST /v1/investigate`）。
 
-試験の実行と判定は麦漆が行う。このリポジトリのAIは、候補・下書き・説明を作るだけで、合否や観測の状態を決めない。照合の結果は適合・準拠・安全性の判断ではない。設計と麦漆との接続は [docs/design.md](docs/design.md)、開発の決まりは [AGENTS.md](AGENTS.md)。
+試験の実行と判定はdomaidが行う。このリポジトリのAIは、候補・下書き・説明を作るだけで、合否や観測の状態を決めない。照合の結果は適合・準拠・安全性の判断ではない。設計とdomaidとの接続は [docs/design.md](docs/design.md)、開発の決まりは [AGENTS.md](AGENTS.md)。
 
 ## 照合に使う文書
 
@@ -34,36 +34,38 @@
 
 ```sh
 uv sync
-uv run mugiurushi-ai sources
-uv run mugiurushi-ai ingest --all
+uv run domaid-ai sources
+uv run domaid-ai ingest --all
 ```
 
 取り込んだ文書は `corpus/data/<文書ID>/snapshot.json`（取得記録と断片を一つにまとめたもの）に保存する。以前の形式（`record.json`・`chunks.jsonl`）は読まないため、以前に取り込んだ環境では取り込み直す。
 
 ```sh
 rm -f corpus/data/*/record.json corpus/data/*/chunks.jsonl
-uv run mugiurushi-ai ingest --all
-uv run mugiurushi-ai sources   # 「未取り込み」の文書が残っていないか確かめる
+uv run domaid-ai ingest --all
+uv run domaid-ai sources   # 「未取り込み」の文書が残っていないか確かめる
 ```
 
 この開発環境から取得できない文書（2026-11-05時点では提供事業者向けガイドラインの経済産業省のPDF）は、運営者が公開元から取得したファイルを指定して取り込む。取り込み時のSHA-256は、指定したファイルの内容から記録する。
 
 ```sh
-uv run mugiurushi-ai ingest provider-security-main --file ./01gl_20250328.pdf
+uv run domaid-ai ingest provider-security-main --file ./01gl_20250328.pdf
 ```
 
 サーバーは運営者が環境変数で設定して起動する。モデル名は推測で補わず、未設定なら照合・対話は「未設定」と返す。
 
 ```sh
-MUGIURUSHI_AI_TOKEN=<16文字以上の共有トークン> \
-MUGIURUSHI_AI_MODEL=<OpenAIのモデル名> \
+DOMAID_AI_TOKEN=<16文字以上の共有トークン> \
+DOMAID_AI_MODEL=<OpenAIのモデル名> \
 OPENAI_API_KEY=<キー> \
-uv run mugiurushi-ai serve
+uv run domaid-ai serve
 ```
 
-プロキシが `api.openai.com` への認証を付ける環境（Claude Code の Network secret など）では、`OPENAI_API_KEY` の代わりに `MUGIURUSHI_AI_AUTH=proxy` を指定する。
+2026年12月に mugiurushi-ai から domaid-ai へ改名した。環境変数は `MUGIURUSHI_AI_*` から `DOMAID_AI_*` に、共有トークンのヘッダーは `X-Mugiurushi-AI-Token` から `X-Domaid-AI-Token` に変わった。旧名の環境変数は読み替えず、設定されていればコマンドは新しい名前を示して止まる。
 
-送るのは公開文書の断片、開発者が書いた説明、麦漆が送るコードの抜粋（非公開のリポジトリは、利用者が麦漆の送る前の確認で選んだ場合だけ）、麦漆の結果の文と状態で、実患者の情報・生のログ・認証情報は送らない。`store=False` は Responses の応答を保存させない設定で、不正利用の監視のためのログなどほかの保存は止めない（[docs/design.md](docs/design.md)「送るデータ」）。
+プロキシが `api.openai.com` への認証を付ける環境（Claude Code の Network secret など）では、`OPENAI_API_KEY` の代わりに `DOMAID_AI_AUTH=proxy` を指定する。
+
+送るのは公開文書の断片、開発者が書いた説明、domaidが送るコードの抜粋（非公開のリポジトリは、利用者がdomaidの送る前の確認で選んだ場合だけ）、domaidの結果の文と状態で、実患者の情報・生のログ・認証情報は送らない。`store=False` は Responses の応答を保存させない設定で、不正利用の監視のためのログなどほかの保存は止めない（[docs/design.md](docs/design.md)「送るデータ」）。
 
 ## 確認
 
@@ -73,4 +75,4 @@ uv run ruff format --check .
 uv run pytest
 ```
 
-試験は偽のモデルと架空の文書で行う。実際のOpenAI APIを使う試験（`tests/live`）は `MUGIURUSHI_AI_LIVE=1` のときだけ実行する。
+試験は偽のモデルと架空の文書で行う。実際のOpenAI APIを使う試験（`tests/live`）は `DOMAID_AI_LIVE=1` のときだけ実行する。

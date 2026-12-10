@@ -415,7 +415,7 @@ wheels = [
 ]
 
 [[package]]
-name = "mugiurushi-ai"
+name = "domaid-ai"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
