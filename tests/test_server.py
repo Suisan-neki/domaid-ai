@@ -89,3 +89,24 @@ def test_sources_show_ingest_records(corpus):
     r = client(corpus).get("/v1/sources", headers={"X-Domaid-AI-Token": TOKEN})
     doc = r.json()["sources"][0]["documents"][0]
     assert doc["ingested"]["sha256"] and doc["version"] is None
+
+
+def test_profile_answers_without_a_model_and_scan_refuses_unknown_traits(corpus):
+    c = client(corpus)
+    r = c.post(
+        "/v1/profile",
+        headers={"X-Domaid-AI-Token": TOKEN},
+        json={
+            "summary": "患者の予約",
+            "manifests": [{"path": "package.json", "text": '{"dependencies": {"stripe": "1"}}'}],
+        },
+    )
+    assert r.status_code == 200
+    assert [t["id"] for t in r.json()["traits"]] == ["health_data", "payment"]
+    assert r.json()["uncovered_traits"] == [{"id": "payment", "label": "決済の情報を扱う"}]
+    r = client(corpus, FakeModel({"findings": [], "not_covered": [], "questions": []})).post(
+        "/v1/scan",
+        headers={"X-Domaid-AI-Token": TOKEN},
+        json={"system": {"summary": "s"}, "traits": ["unknown"]},
+    )
+    assert r.status_code == 422 and "unknown" in r.json()["detail"]
