@@ -30,31 +30,75 @@ def reject_old_names(env: dict[str, str] | None = None) -> None:
         raise ConfigError(f"環境変数の名前が変わりました：{renamed} に設定し直してください")
 
 
+PROVIDERS = ("openai", "anthropic")
+
+# DOMAID_AI_PROVIDER=anthropic で DOMAID_AI_MODEL を省いたときのモデル。
+# 照合は引用をサーバーが検証し、外れた引用を含む応答は返さないので、モデルの読み違いは失敗と再実行の費用になる。
+# そのため現行の Opus（Claude Opus 5.5、入力 $4・出力 $20／100万トークン、2026-12 時点）を既定にする。
+ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-5"
+# Claude Opus 5.5 の既定の effort は medium。照合とコードをたどる往復は読み違いの費用が大きいので high にする。
+ANTHROPIC_DEFAULT_EFFORT = "high"
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+_DEFAULT_BASE_URL = {"openai": "https://api.openai.com/v1", "anthropic": "https://api.anthropic.com"}
+_KEY_NAME = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
 @dataclass(frozen=True)
 class ModelConfig:
     model: str
     base_url: str
     api_key: str
+    provider: str = "openai"
+    # Anthropic だけで使う。OpenAI では None。
+    effort: str | None = None
 
     @staticmethod
     def from_env(env: dict[str, str] | None = None) -> ModelConfig | None:
-        """`DOMAID_AI_MODEL` が無ければ未設定（None）。モデル名を推測で補わない。
+        """モデルの設定。未設定なら None。
 
-        認証は `OPENAI_API_KEY`、またはプロキシが認証を付ける場合の `DOMAID_AI_AUTH=proxy`。
+        `DOMAID_AI_PROVIDER` で提供元（`openai` か `anthropic`）を選ぶ。省いたときは、これまでどおり OpenAI で、
+        `DOMAID_AI_MODEL` が無ければ未設定とする（OpenAI のモデル名は推測で補わない）。`anthropic` を選んだときは、
+        `DOMAID_AI_MODEL` を省くと ANTHROPIC_DEFAULT_MODEL を使う。
+
+        認証は提供元ごとのキー（`OPENAI_API_KEY` か `ANTHROPIC_API_KEY`）、またはプロキシが認証を付ける場合の
+        `DOMAID_AI_AUTH=proxy`。キーは環境変数からだけ読み、ほかの提供元のキーでは代用しない。
         """
         env = dict(os.environ) if env is None else env
+        provider = env.get("DOMAID_AI_PROVIDER", "").strip().lower()
         model = env.get("DOMAID_AI_MODEL", "").strip()
-        if not model:
-            return None
-        base_url = env.get("DOMAID_AI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-        key = env.get("OPENAI_API_KEY", "")
+        if provider and provider not in PROVIDERS:
+            raise ConfigError(
+                f"DOMAID_AI_PROVIDER は {' か '.join(PROVIDERS)} を指定してください（{provider!r}）"
+            )
+        if not provider:
+            if not model:
+                return None
+            if model.startswith("claude-"):
+                # 提供元を黙って切り替えない。OpenAI へ Claude のモデル名を送って失敗するより先に止める。
+                raise ConfigError(
+                    "Claude のモデルを使うときは DOMAID_AI_PROVIDER=anthropic を指定してください"
+                )
+            provider = "openai"
+        if provider == "anthropic":
+            model = model or ANTHROPIC_DEFAULT_MODEL
+            effort = env.get("DOMAID_AI_EFFORT", "").strip().lower() or ANTHROPIC_DEFAULT_EFFORT
+            if effort not in EFFORTS:
+                raise ConfigError(f"DOMAID_AI_EFFORT は {'・'.join(EFFORTS)} のどれかを指定してください")
+        else:
+            effort = None
+            if env.get("DOMAID_AI_EFFORT", "").strip():
+                raise ConfigError("DOMAID_AI_EFFORT は DOMAID_AI_PROVIDER=anthropic のときだけ使えます")
+        base_url = env.get("DOMAID_AI_BASE_URL", _DEFAULT_BASE_URL[provider]).rstrip("/")
+        key_name = _KEY_NAME[provider]
+        key = env.get(key_name, "")
         if not key:
             if env.get("DOMAID_AI_AUTH") != "proxy":
                 raise ConfigError(
-                    "OPENAI_API_KEY を設定するか、プロキシが認証を付ける場合は DOMAID_AI_AUTH=proxy を指定してください"
+                    f"{key_name} を設定するか、プロキシが認証を付ける場合は DOMAID_AI_AUTH=proxy を指定してください"
                 )
             key = PROXY_PLACEHOLDER
-        return ModelConfig(model=model, base_url=base_url, api_key=key)
+        return ModelConfig(model=model, base_url=base_url, api_key=key, provider=provider, effort=effort)
 
 
 def corpus_dir(env: dict[str, str] | None = None) -> Path:

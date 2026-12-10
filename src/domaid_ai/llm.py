@@ -157,6 +157,126 @@ def _why_not_json(response: Any, error: Exception | None = None) -> str:
     )
 
 
+class AnthropicModel:
+    """Claude（Anthropic の Messages API）。JSONスキーマの形は構造化出力（output_config.format）で固定する。"""
+
+    # 応答を少しずつ受け取るので、長い出力でも要求が時間切れにならない。往復の答えは長くなりうるので余裕を持たせる。
+    MAX_TOKENS = 64000
+    # 断り（stop_reason が refusal）のとき、同じ要求を API 側で既定の代わりのモデルに回す。
+    # 代わりのモデルを持たないモデルでは、指定したモデルだけで実行される（断りはそのまま返る）。
+    FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+    def __init__(self, config: ModelConfig):
+        from anthropic import Anthropic
+
+        self.name = config.model
+        self.effort = config.effort
+        self._client = Anthropic(api_key=config.api_key, base_url=config.base_url, timeout=180, max_retries=1)
+
+    def complete(
+        self,
+        *,
+        instructions: str,
+        payload: dict[str, Any],
+        schema: dict[str, Any],
+        name: str,
+        segments: list[Segment] | None = None,
+    ) -> tuple[dict, dict[str, Any]]:
+        if segments is None:
+            content = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
+        else:
+            content = _anthropic_cached_content(segments)
+        output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": schema}}
+        if self.effort:
+            output_config["effort"] = self.effort
+        try:
+            with self._client.beta.messages.stream(
+                model=self.name,
+                max_tokens=self.MAX_TOKENS,
+                system=instructions,
+                messages=[{"role": "user", "content": content}],
+                output_config=output_config,
+                betas=[self.FALLBACK_BETA],
+                fallbacks="default",
+            ) as stream:
+                message = stream.get_final_message()
+        except Exception as error:  # SDKの例外の種類を利用者へそのまま見せない
+            raise ModelError(f"モデルの呼び出しに失敗しました: {type(error).__name__}") from error
+        stop = getattr(message, "stop_reason", None)
+        if stop in ("refusal", "max_tokens"):
+            raise ModelError(f"モデルの応答がJSONではありません（{_why_not_json_anthropic(message)}）")
+        text = "".join(
+            getattr(block, "text", "")
+            for block in getattr(message, "content", None) or []
+            if getattr(block, "type", None) == "text"
+        )
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, TypeError) as error:
+            raise ModelError(
+                f"モデルの応答がJSONではありません（{_why_not_json_anthropic(message, error)}）"
+            ) from error
+        usage = getattr(message, "usage", None)
+        read = getattr(usage, "cache_read_input_tokens", None)
+        written = getattr(usage, "cache_creation_input_tokens", None)
+        fresh = getattr(usage, "input_tokens", None)
+        return data, {
+            "requested_model": self.name,
+            # 断りで代わりのモデルが答えたときは、そのモデルの名前になる。
+            "response_model": getattr(message, "model", None),
+            "response_id": getattr(message, "id", None),
+            # Anthropic の input_tokens はキャッシュから読んだ分と書いた分を含まない。OpenAI と同じく、
+            # 入力の合計（うちキャッシュの分を下の2項目で示す）にそろえる。
+            "input_tokens": None if fresh is None else fresh + (read or 0) + (written or 0),
+            "output_tokens": getattr(usage, "output_tokens", None),
+            "cached_input_tokens": read,
+            "cache_write_tokens": written,
+        }
+
+
+def _anthropic_cached_content(segments: list[Segment]) -> list[dict[str, Any]]:
+    """部分を順に本文のブロックにし、区切りの印のある部分の終わりにキャッシュの区切り（cache_control）を置く。
+
+    区切りの終わりまでの入力（指示を含む）が前の要求と同じなら、その部分をキャッシュから読む。区切りは1回の要求で
+    4つまでで、segments が置くのは3つまで（investigate.segments）。
+    """
+    blocks: list[dict[str, Any]] = []
+    for text, breakpoint in segments:
+        block: dict[str, Any] = {"type": "text", "text": text}
+        if breakpoint:
+            block["cache_control"] = {"type": "ephemeral"}
+        blocks.append(block)
+    return blocks
+
+
+def _why_not_json_anthropic(message: Any, error: Exception | None = None) -> str:
+    """JSONとして読めなかった応答の手がかり。本文は含めず、終わった理由・断りの分類・ブロック・長さ・トークン数だけを返す。"""
+    blocks = getattr(message, "content", None) or []
+    kinds = [getattr(block, "type", None) for block in blocks]
+    text = "".join(getattr(b, "text", "") for b in blocks if getattr(b, "type", None) == "text")
+    details = getattr(message, "stop_details", None)
+    usage = getattr(message, "usage", None)
+    where = (
+        f"{error.msg}（{error.pos}文字目）"
+        if isinstance(error, json.JSONDecodeError)
+        else (type(error).__name__ if error else "なし")
+    )
+    return (
+        f"出力のブロック {kinds}、読み取りの失敗 {where}、"
+        f"終わった理由 {getattr(message, 'stop_reason', None)}、"
+        f"断りの分類 {getattr(details, 'category', None)}、"
+        f"本文 {len(text)}文字、"
+        f"入力 {getattr(usage, 'input_tokens', None)}・出力 {getattr(usage, 'output_tokens', None)}トークン"
+    )
+
+
+def create_model(config: ModelConfig) -> Model:
+    """設定の提供元に合うモデルを作る。"""
+    if config.provider == "anthropic":
+        return AnthropicModel(config)
+    return OpenAIModel(config)
+
+
 class FakeModel:
     """試験用。あらかじめ与えた応答を順に返し、受け取った指示と資料を記録する。"""
 
@@ -194,7 +314,7 @@ class FakeModel:
 
 
 def strict_object(properties: dict[str, Any]) -> dict[str, Any]:
-    """OpenAIの strict なJSONスキーマ用。すべて必須・追加の項目なし。"""
+    """strict なJSONスキーマ用（OpenAI の strict、Anthropic の構造化出力の両方で使える形）。すべて必須・追加の項目なし。"""
     return {
         "type": "object",
         "properties": properties,

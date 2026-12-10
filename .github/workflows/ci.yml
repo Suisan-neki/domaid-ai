@@ -15,5 +15,5 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      # 実際のOpenAI APIを使う試験（tests/live）は DOMAID_AI_LIVE=1 のときだけ実行し、CIでは行わない。
+      # 実際のモデルのAPIを使う試験（tests/live）は DOMAID_AI_LIVE=1 のときだけ実行し、CIでは行わない。
       - run: uv run pytest -q
