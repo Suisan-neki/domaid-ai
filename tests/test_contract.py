@@ -72,7 +72,7 @@ def finding(passage: str, refs: list[str]) -> dict:
                     "how": "pin の欄の type が password であることを見る",
                 },
                 "unknowns": ["画面を記録したイメージが、読んだコミットから作られたかは分からない"],
-                "patient_data": False,
+                "personal_data": False,
             }
         ],
         "not_covered": [],

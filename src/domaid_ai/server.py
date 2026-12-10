@@ -96,6 +96,8 @@ def create_app(*, token: str, corpus: Path, model: Model | None, model_note: str
         records = corpus_module.records(corpus)
         return {
             "note": catalog.note,
+            "domains": catalog.domains,
+            "groups": [g.model_dump() for g in catalog.groups],
             "sources": [
                 {
                     **source.model_dump(exclude={"documents"}),
