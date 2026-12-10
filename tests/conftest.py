@@ -26,6 +26,18 @@ def corpus(tmp_path: Path) -> Path:
         "note": "試験用",
         "domains": {"common": "分野を問わない", "medical": "医療"},
         "groups": [{"id": "synthetic-group", "label": "合成の分類"}],
+        "traits": [
+            {
+                "id": "health_data",
+                "label": "診療や健康に関する情報を扱う",
+                "signals": {"packages": ["fhir"], "paths": ["patient"], "words": ["患者"]},
+            },
+            {
+                "id": "payment",
+                "label": "決済の情報を扱う",
+                "signals": {"packages": ["stripe"], "paths": [], "words": ["決済"]},
+            },
+        ],
         "sources": [
             {
                 "id": "synthetic",
@@ -34,6 +46,7 @@ def corpus(tmp_path: Path) -> Path:
                 "kind": "domestic_guideline",
                 "domain": "medical",
                 "group": "synthetic-group",
+                "applies_when": ["health_data"],
                 "page_url": None,
                 "license_note": "試験用の架空の文書",
                 "documents": [

@@ -28,7 +28,8 @@
 | --- | --- | --- |
 | `GET /v1/health` | — | モデルの設定状況、取り込み済みの文書 |
 | `GET /v1/sources` | — | 文書の一覧と取り込みの記録、分野（`domains`）と分類（`groups`） |
-| `POST /v1/scan` | `system.summary`、`system.excerpts[{ref,text}]`、任意の `system.code_commit` と `system.screens`、`source_ids`、`max_passages`、`answers[{question,answer}]`（ヒアリングの回答） | `findings[{status:"candidate", requirement, relevance, citations[{passage_id, source_id, document_id, domain, domain_label, group, group_label, source, document, version, page, origin, sha256, fetched_at, excerpt}], system_refs, verification{method, method_label, support, support_label, executable_check, how}, unknowns, personal_data, patient_data, priority}]`、`groups[{id,label}]`（画面で候補を並べる分類と順番）、`questions[{id,text,why,options}]`（ヒアリングの質問）、`priority_rule`、`not_covered`、`passages`、`limits` 候補の文（`requirement`）は、断片の要求をこのシステムに当てはめた具体的な一文にさせる（2026-11-21）。システムの説明とコードの抜粋にある言葉を使い、規程や権限の定めがシステムの動作に表れる場合は、その動作を書かせる。断片にない要求は足させず、当てはめ方が分からないときは断片の要求のまま書いて `unknowns` に分からない点を書かせる。根拠の断片の検証は変えていない。ヒアリングの質問（`questions`）は、答えによって試験で確かめられる候補の期待する結果が変わることだけに絞らせ、多くとも3件にする（2026-11-21。それまでは「照合や試験の組み立てに影響すること」を最大5件）。運用の予定や将来の計画のように、答えても試験の期待が変わらないことは質問にせず、必要なら候補の `unknowns` に書かせる |
+| `POST /v1/profile` | `summary`、`paths[]`（ファイルのパス）、`manifests[{path,text}]`（依存関係の定義） | `status:"candidate"`、`method:"rules"`、`traits[{id,label,evidence[{kind,signal,ref,matched}]}]`、`sources{applicable,not_applicable[{source_id,applies_when}]}`、`uncovered_traits`、`manifests_skipped`、`known_traits`、`limits`。モデルを呼ばないので、モデルが未設定でも答える |
+| `POST /v1/scan` | `system.summary`、`system.excerpts[{ref,text}]`、任意の `system.code_commit` と `system.screens`、`source_ids` か `traits`（どちらか一方）、`max_passages`、`answers[{question,answer}]`（ヒアリングの回答） | `findings[{status:"candidate", requirement, relevance, citations[{passage_id, source_id, document_id, domain, domain_label, group, group_label, source, document, version, page, origin, sha256, fetched_at, excerpt}], system_refs, verification{method, method_label, support, support_label, executable_check, how}, unknowns, personal_data, patient_data, priority}]`、`groups[{id,label}]`（画面で候補を並べる分類と順番）、`questions[{id,text,why,options}]`（ヒアリングの質問）、`priority_rule`、`not_covered`、`passages`、`limits` 候補の文（`requirement`）は、断片の要求をこのシステムに当てはめた具体的な一文にさせる（2026-11-21）。システムの説明とコードの抜粋にある言葉を使い、規程や権限の定めがシステムの動作に表れる場合は、その動作を書かせる。断片にない要求は足させず、当てはめ方が分からないときは断片の要求のまま書いて `unknowns` に分からない点を書かせる。根拠の断片の検証は変えていない。ヒアリングの質問（`questions`）は、答えによって試験で確かめられる候補の期待する結果が変わることだけに絞らせ、多くとも3件にする（2026-11-21。それまでは「照合や試験の組み立てに影響すること」を最大5件）。運用の予定や将来の計画のように、答えても試験の期待が変わらないことは質問にせず、必要なら候補の `unknowns` に書かせる |
 | `POST /v1/ask` | `question`、任意の `system` | 断片だけを根拠にした `answer`、`citations`（出典の形は scan と同じ）、`grounded`（根拠の断片があったか） |
 | `POST /v1/plan` | `system`（scan と同じ形）、`findings[{id,requirement,how,source?}]`、`answers`、`evidence[{ref,text}]?`、`run{runtime,entrypoints}?` | 試験の案 `tests[{id,name,kind,finding_ids,steps,pass,observation,trial?,trial_note?}]`、`not_planned[{finding_id,reason}]`。同じ候補を二つの試験に入れない。観測の種類は判定に使える種類だけ。案は人が了承するまで実行されない。`source: "concern"` の候補は、コードをたどって出た懸念で、懸念が起きていないことを確かめる試験にする（省略はガイドラインの候補。モデルへ渡す形も従来どおり）。`evidence` は懸念の候補の根拠の行の前後（行番号つき、`ref` は「パス:最初の行-最後の行」）で、照合で読んだファイルの抜粋とは別に渡す。照合をしていない懸念だけの案では、`system.excerpts` は空で、`evidence` だけがある。`ref` の末尾の `@コミット` は、前のコミットから引き継いだ懸念の根拠で、そのコミットの行であることを指示文で伝える |
 | `POST /v1/dialogue/turn` | `system`、`concern`、`messages`、`current_aspects` | `reply`、`questions`、`aspects[{aspect{id,text,origin,observation,trial_checks:[]}, support, rationale, unknowns}]`、`out_of_scope`、`status:"draft"` |
@@ -58,7 +59,17 @@
 
 - モデルへ渡す断片には、その文書の分野の表示名（`domain`）を添える。指示文では、システムの説明から分野が合わないと分かる断片を候補の根拠にしないよう伝える。
 - 出典（`citations`）と出典ごとの状態（`sources`）に分野と分類を入れ、照合の応答に分類の一覧（`groups`）を入れる。domaid の画面は、文書のIDと分類の対応を自分で持たず、この値で候補を並べる（domaid の側の変更は別のPR）。
-- 照合する出典を分野で絞るには、従来どおり `source_ids` で出典を指定する。分野を指定する入力はまだない。
+- 照合する出典は、リポジトリの特徴（`traits`）で絞る（次の節）。`source_ids` で出典を直接指定する使い方も残す。
+
+### リポジトリの特徴と文書の選択（`/v1/profile`、`/v1/scan` の `traits`）
+
+2026-12-10 追記。本人の構想「リポジトリからドメインを解釈して、汎用のガイドラインは常に持ち、分野固有のものを追加で集める」の最初の段階である。設計案は https://claude.ai/artifact/BG8KDfTMV2FmY8H9VvsFe8 。それまでは domaid が `source_ids` を送らず、すべての出典から語の重なりで断片を選んでいた。出典ごとに最上位の1件を先に選ぶため、医療と関係のないリポジトリにも医療の文書の断片が渡りやすかった。
+
+- 一覧の `traits` に、リポジトリの特徴（今は `health_data`・`medical_device`・`payment`）と、推定の手がかり（`signals.packages`・`paths`・`words`）を置く。分野は1つに決めず、扱うデータや使う場所の特徴の集まりとして表す。
+- 出典の `applies_when` は、その出典を照合の候補に入れる特徴（どれか1つが当てはまればよい）。分野を問わない出典は空で常に候補に入り、分野の出典は空にできない（読み込みで拒否する）。
+- `/v1/profile` は、依存関係の定義から取り出した依存の名前、ファイルのパス、説明の文を手がかりと照らし、当たった特徴と当たった場所を返す。英数字の手がかりは語の先頭が一致するものだけに当て（`fhir` は `@medplum/fhirtypes` に当たり、`xfhir` には当たらない）、和文の手がかりは文字列として含むかで当てる。読める依存関係の定義は `package.json`・`pyproject.toml`・`Cargo.toml`・`requirements*.txt`・`go.mod` で、読めない定義は `manifests_skipped` に理由を入れ、ほかの材料で推定を続ける。推定した特徴を条件に持つ出典が一覧にない場合は `uncovered_traits` に入れる。
+- 推定は候補で、人が確かめた特徴を `/v1/scan` の `traits` に渡す。`traits` を渡すと、条件に当てはまらない出典は候補から外し、`sources` で `not_applicable` と条件を返す。空の配列は「特徴なし」で、分野を問わない出典だけで照合する。`traits` を省略した要求は従来どおりすべての出典を候補にする。一覧にない特徴は422で拒否する。
+- まだないもの：モデルによる推定（根拠の行を検証する）、domaid の画面で特徴を確かめて渡すこと、法域（日本・EUなど）の推定、分野の文書がない特徴の文書の収集（人が了承してから取り込む、2026-12-10 本人決定）。
 
 取り込みは文書ごとに、取得記録（取得先・取得日・SHA-256）と断片を一つのファイル（`corpus/data/<文書ID>/snapshot.json`）にまとめ、一時ファイルから置き換える。照合は一度に読んだスナップショットから断片と取得記録を取るため、照合と同時に新版を取り込んでも、旧版の本文に新版のSHA-256を付けない。取り込みに失敗した場合は、以前の有効な版が残る。
 
@@ -110,6 +121,7 @@ domaidが `run`（依存の少ないアプリとして試験環境で動かせ�
 - `/v1/investigate` は偽のモデルでだけ試験した。実際のモデルで往復を通すのは、domaidの側で往復を作った後に行う（Suisan-neki/domaid#230 の段階4）。
 - `/v1/ask` を実際のモデルで通した記録は、domaidの文書に見当たらない。
 - 埋め込みによる検索。断片の検索は語の重なりだけ。
+- 特徴の推定の当たり外れ。`/v1/profile` の手がかりは一覧に書いた語だけで、実在のリポジトリで見落としや誤りを測っていない。domaid はまだ `/v1/profile` を呼ばず、`/v1/scan` に `traits` を渡していない。
 - 規格の本文（ISO・IECなど）は扱わない。条項番号と、本人が書いた要約で扱うかは未決。
 
 提供事業者向けガイドライン（経済産業省のPDF）は、この開発環境から取得できないため、運営者が取得したファイルを `--file` で取り込んだ（2026-11-06。取り込み時の SHA-256 は `6583db9c…`）。

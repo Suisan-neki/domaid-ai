@@ -63,6 +63,7 @@ def catalog_with(**changes) -> dict:
         "note": "試験用",
         "domains": {"common": "分野を問わない"},
         "groups": [{"id": "web", "label": "Web"}],
+        "traits": [],
         "sources": [
             {
                 "id": "s",
@@ -113,3 +114,46 @@ def test_repository_catalog_is_valid_and_every_medical_source_is_marked():
         "mhlw-cyber-checklist",
         "mhlw-device-cyber",
     }
+
+
+TRAITS = [{"id": "health_data", "label": "健康", "signals": {"words": ["患者"]}}]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        # 分野の文書に条件がない
+        {"domains": {"common": "c", "medical": "医療"}, "domain": "medical", "traits": TRAITS},
+        # 分野を問わない文書に条件がある
+        {"traits": TRAITS, "applies_when": ["health_data"]},
+        # 一覧にない特徴を条件にしている
+        {
+            "traits": TRAITS,
+            "domains": {"common": "c", "medical": "医療"},
+            "domain": "medical",
+            "applies_when": ["x"],
+        },
+        # 特徴の id が重複している
+        {"traits": TRAITS + TRAITS},
+    ],
+)
+def test_catalog_rejects_sources_whose_conditions_do_not_separate_domains(changes):
+    with pytest.raises(ValueError):
+        corpus_module.Catalog.model_validate(catalog_with(**changes))
+
+
+def test_a_medical_source_with_a_known_condition_is_accepted():
+    corpus_module.Catalog.model_validate(
+        catalog_with(
+            traits=TRAITS,
+            domains={"common": "c", "medical": "医療"},
+            domain="medical",
+            applies_when=["health_data"],
+        )
+    )
+
+
+def test_every_medical_source_in_the_repository_has_a_condition():
+    catalog = corpus_module.load_catalog(Path(__file__).resolve().parents[1] / "corpus")
+    assert all(s.applies_when for s in catalog.sources if s.domain == "medical")
+    assert {"health_data", "medical_device", "payment"} <= {t.id for t in catalog.traits}

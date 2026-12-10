@@ -110,8 +110,31 @@ class Answer(BaseModel):
 class ScanRequest(BaseModel):
     system: SystemDescription
     source_ids: list[str] | None = None
+    # 人が確かめたリポジトリの特徴（一覧の traits の id）。渡すと、分野を問わない文書と、条件（applies_when）に
+    # 当てはまる分野の文書だけを候補にする。省略すると従来どおり、すべての出典を候補にする。
+    traits: list[str] | None = Field(default=None, max_length=50)
     max_passages: int = Field(default=20, ge=1, le=40)
     answers: list[Answer] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def _one_way_to_choose_sources(self) -> ScanRequest:
+        # 両方を渡すと、どちらで選んだのかが応答から分からなくなる。
+        if self.source_ids is not None and self.traits is not None:
+            raise ValueError("source_ids と traits は、どちらか一方だけを渡してください")
+        return self
+
+
+def unknown_traits(request: ScanRequest, catalog: Catalog) -> list[str]:
+    known = {t.id for t in catalog.traits}
+    return [t for t in request.traits or [] if t not in known]
+
+
+def chosen_source_ids(request: ScanRequest, catalog: Catalog) -> list[str] | None:
+    """照合の候補にする出典。traits を渡したときは、条件に当てはまる出典に絞る。"""
+    if request.traits is None:
+        return request.source_ids
+    traits = set(request.traits)
+    return [s.id for s in catalog.sources if catalog.applicable(s, traits)]
 
 
 MAX_QUESTIONS = 5
@@ -146,7 +169,8 @@ def scan(
     model: Model,
 ) -> dict[str, Any]:
     """`snapshots` は一度に読んだ取り込みの状態。断片と取得記録（SHA-256など）は必ず同じものから取る。"""
-    pool = chunks_of(snapshots, request.source_ids)
+    source_ids = chosen_source_ids(request, catalog)
+    pool = chunks_of(snapshots, source_ids)
     query = request.system.summary + "\n" + "\n".join(e.text[:2000] for e in request.system.excerpts)
     # 重なりのあるすべての断片を順位付けし、出典ごとに最低1件を含めて選んだ断片だけをモデルに渡す。
     # 出典ごとの状態には全体の件数を使う。
@@ -156,7 +180,9 @@ def scan(
         "status": "candidate",
         "limits": LIMITS,
         "model": model.name,
-        "sources": source_statuses(request.source_ids, catalog, snapshots, passages, matched),
+        "sources": source_statuses(request, catalog, snapshots, passages, matched),
+        # 出典を選んだ特徴。省略した要求では null（すべての出典を候補にした）。
+        "traits": request.traits,
         # 画面が候補を並べる分類と、その順番。分類は一覧（catalog.json）で定める。
         "groups": [g.model_dump() for g in catalog.groups],
     }
@@ -268,11 +294,12 @@ SOURCE_LABELS = {
     "not_selected": "取り込み済みだが、モデルに渡していない",
     "not_ingested": "取り込まれていない",
     "not_in_catalog": "照合の一覧にない",
+    "not_applicable": "リポジトリの特徴が、この文書の条件に当てはまらないため候補にしていない",
 }
 
 
 def source_statuses(
-    source_ids: list[str] | None,
+    request: ScanRequest,
     catalog: Catalog,
     snapshots: dict[str, Snapshot],
     passages: list[Chunk],
@@ -285,7 +312,10 @@ def source_statuses(
     要求が無いことを示さない。
     """
     known = {s.id: s for s in catalog.sources}
+    source_ids = request.source_ids
     wanted = list(dict.fromkeys(source_ids)) if source_ids is not None else list(known)
+    chosen = chosen_source_ids(request, catalog)
+    applicable = set(known) if chosen is None else set(chosen)
     used = {c.source_id for c in passages}
     statuses = []
     for source_id in wanted:
@@ -301,9 +331,16 @@ def source_statuses(
             )
             continue
         ingested = [d.id for d in source.documents if d.id in snapshots]
-        status = "used" if source_id in used else "not_selected" if ingested else "not_ingested"
+        if source_id not in applicable:
+            status = "not_applicable"
+        elif source_id in used:
+            status = "used"
+        else:
+            status = "not_selected" if ingested else "not_ingested"
         hits = sum(1 for c in matched if c.source_id == source_id)
         label = SOURCE_LABELS[status]
+        if status == "not_applicable":
+            label += f"（条件: {'、'.join(catalog.trait_label(t) for t in source.applies_when)}）"
         if status == "not_selected":
             label += (
                 f"（説明と語が重なる断片は{hits}件あったが、渡した{len(passages)}件に選ばれなかった）"
@@ -317,6 +354,7 @@ def source_statuses(
                 "domain": source.domain,
                 "domain_label": catalog.domain_label(source),
                 "group": source.group,
+                "applies_when": source.applies_when,
                 "status": status,
                 "status_label": label,
                 "matched_passages": hits,

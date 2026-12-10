@@ -18,7 +18,8 @@ from .dialogue import DialogueError, ExplainRequest, TurnRequest, explain, turn
 from .flow import AskRequest, FlowError, PlanRequest, ask, plan
 from .investigate import InvestigateError, InvestigateRequest, investigate
 from .llm import Model, ModelError
-from .scan import ScanError, ScanRequest, scan
+from .profile import ProfileRequest, profile
+from .scan import ScanError, ScanRequest, scan, unknown_traits
 
 MAX_BODY = 1024 * 1024
 
@@ -110,9 +111,18 @@ def create_app(*, token: str, corpus: Path, model: Model | None, model_note: str
             ],
         }
 
+    @app.post("/v1/profile", dependencies=[Depends(authorized)])
+    def profile_endpoint(body: ProfileRequest):
+        # 決定的な手がかりだけで推定するので、モデルが未設定でも答える。
+        return profile(body, corpus_module.load_catalog(corpus))
+
     @app.post("/v1/scan", dependencies=[Depends(authorized)])
     def scan_endpoint(body: ScanRequest, model: Model = Depends(require_model)):
         catalog = corpus_module.load_catalog(corpus)
+        unknown = unknown_traits(body, catalog)
+        if unknown:
+            # 知らない特徴を黙って捨てると、渡したつもりの特徴で選んでいない結果が返る。
+            raise HTTPException(status_code=422, detail=f"一覧にない特徴です: {unknown}")
         try:
             # 断片と取得記録を一度に読んだ同じスナップショットから取る（取り込みと重なっても混ざらない）。
             return scan(body, corpus_module.load_snapshots(corpus), catalog, model)

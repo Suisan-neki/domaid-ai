@@ -27,6 +27,96 @@
       "label": "NISTの基準（参考）"
     }
   ],
+  "traits": [
+    {
+      "id": "health_data",
+      "label": "診療や健康に関する情報を扱う",
+      "signals": {
+        "packages": [
+          "fhir",
+          "hl7",
+          "dicom",
+          "pydicom",
+          "dcmjs",
+          "openehr",
+          "medplum"
+        ],
+        "paths": [
+          "fhir",
+          "hl7",
+          "dicom",
+          "patient",
+          "ehr",
+          "emr",
+          "clinical",
+          "medical",
+          "karte"
+        ],
+        "words": [
+          "患者",
+          "診療",
+          "カルテ",
+          "処方",
+          "病院",
+          "診療所",
+          "クリニック",
+          "医療",
+          "薬局",
+          "看護",
+          "健診",
+          "patient",
+          "clinical",
+          "medical",
+          "healthcare",
+          "hospital"
+        ]
+      }
+    },
+    {
+      "id": "medical_device",
+      "label": "医療機器に当たりうるプログラム",
+      "signals": {
+        "packages": [],
+        "paths": [
+          "samd"
+        ],
+        "words": [
+          "医療機器",
+          "診断支援",
+          "SaMD",
+          "IEC 62304",
+          "medical device"
+        ]
+      }
+    },
+    {
+      "id": "payment",
+      "label": "決済やクレジットカードの情報を扱う",
+      "signals": {
+        "packages": [
+          "stripe",
+          "payjp",
+          "braintree",
+          "adyen",
+          "paypal",
+          "omise",
+          "komoju"
+        ],
+        "paths": [
+          "payment",
+          "checkout",
+          "billing"
+        ],
+        "words": [
+          "決済",
+          "クレジットカード",
+          "カード番号",
+          "payment",
+          "credit card"
+        ]
+      }
+    }
+  ],
   "sources": [
     {
       "id": "mhlw-security",
@@ -35,6 +125,9 @@
       "kind": "domestic_guideline",
       "domain": "medical",
       "group": "medical-security",
+      "applies_when": [
+        "health_data"
+      ],
       "page_url": "https://www.mhlw.go.jp/stf/shingi/0000516275_00006.html",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -82,6 +175,9 @@
       "kind": "domestic_guideline",
       "domain": "medical",
       "group": "medical-security",
+      "applies_when": [
+        "health_data"
+      ],
       "page_url": "https://www.soumu.go.jp/menu_news/s-news/01ryutsu06_02000427.html",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -102,6 +198,9 @@
       "kind": "domestic_guideline",
       "domain": "medical",
       "group": "privacy",
+      "applies_when": [
+        "health_data"
+      ],
       "page_url": "https://www.ppc.go.jp/personalinfo/legal/iryoukaigo_guidance/",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -128,6 +227,10 @@
       "kind": "medical_device_regulation",
       "domain": "medical",
       "group": "medical-device",
+      "applies_when": [
+        "health_data",
+        "medical_device"
+      ],
       "page_url": null,
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -189,6 +292,9 @@
       "kind": "domestic_guideline",
       "domain": "medical",
       "group": "medical-security",
+      "applies_when": [
+        "health_data"
+      ],
       "page_url": "https://www.mhlw.go.jp/stf/shingi/0000516275_00006.html",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -234,6 +340,9 @@
       "kind": "medical_device_regulation",
       "domain": "medical",
       "group": "medical-device",
+      "applies_when": [
+        "medical_device"
+      ],
       "page_url": null,
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [

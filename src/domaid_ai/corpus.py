@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CHUNK_CHARS = 1200
 SNAPSHOT = "snapshot.json"
@@ -50,6 +50,9 @@ class Source(BaseModel):
     domain: str
     # 画面で並べる分類（Catalog.groups の id）。
     group: str
+    # 照合の候補に入れる条件。推定した特徴（Catalog.traits の id）のどれかが当てはまれば入れる。
+    # 分野を問わない文書（common）は空で、常に候補に入る。分野の文書は空にできない。
+    applies_when: list[str] = Field(default_factory=list)
     page_url: str | None = None
     license_note: str
     documents: list[Document] = Field(default_factory=list)
@@ -58,6 +61,33 @@ class Source(BaseModel):
 class Group(BaseModel):
     id: str
     label: str
+
+
+class Signals(BaseModel):
+    """特徴を推定する決定的な手がかり。
+
+    英数字の語は、語の先頭が一致するものに当てる（fhir は fhir.resources や @medplum/fhirtypes に当たり、
+    xfhir には当たらない）。大文字と小文字は区別しない。英数字を含まない語（和文）は、文字列として含むかで当てる。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 依存関係の定義（package.json など）にある依存の名前。
+    packages: list[str] = Field(default_factory=list)
+    # ファイルのパス。
+    paths: list[str] = Field(default_factory=list)
+    # システムの説明の文。
+    words: list[str] = Field(default_factory=list)
+
+
+class Trait(BaseModel):
+    """リポジトリの特徴（扱うデータ、使う場所など）。文書を選ぶ条件（Source.applies_when）に使う。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+    signals: Signals
 
 
 class Catalog(BaseModel):
@@ -72,6 +102,8 @@ class Catalog(BaseModel):
     domains: dict[str, str]
     # 分類。並びは画面に示す順番。
     groups: list[Group]
+    # 推定する特徴。分野の文書を選ぶ条件に使う。
+    traits: list[Trait] = Field(default_factory=list)
     sources: list[Source]
 
     @model_validator(mode="after")
@@ -86,10 +118,29 @@ class Catalog(BaseModel):
                 raise ValueError(f"{source.id} の domain が domains にありません: {source.domain}")
             if source.group not in group_ids:
                 raise ValueError(f"{source.id} の group が groups にありません: {source.group}")
+        trait_ids = [t.id for t in self.traits]
+        if len(set(trait_ids)) != len(trait_ids):
+            raise ValueError("traits の id が重複しています")
+        for source in self.sources:
+            unknown = [t for t in source.applies_when if t not in trait_ids]
+            if unknown:
+                raise ValueError(f"{source.id} の applies_when が traits にありません: {unknown}")
+            # 分野の文書に条件がないと、どのリポジトリでも候補に入り、分野で分けた意味がなくなる。
+            if source.domain != "common" and not source.applies_when:
+                raise ValueError(f"{source.id} は分野の文書なので applies_when が必要です")
+            if source.domain == "common" and source.applies_when:
+                raise ValueError(f"{source.id} は分野を問わない文書なので applies_when を付けません")
         return self
+
+    def applicable(self, source: Source, traits: set[str]) -> bool:
+        """推定した特徴で、この出典を照合の候補に入れるか。"""
+        return not source.applies_when or bool(traits & set(source.applies_when))
 
     def domain_label(self, source: Source) -> str:
         return self.domains[source.domain]
+
+    def trait_label(self, trait_id: str) -> str:
+        return next(t.label for t in self.traits if t.id == trait_id)
 
     def group_label(self, source: Source) -> str:
         return next(g.label for g in self.groups if g.id == source.group)

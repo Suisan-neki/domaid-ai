@@ -322,3 +322,69 @@ def test_a_run_target_rejects_unknown_runtimes_and_fields():
     ]:
         with pytest.raises(ValueError):
             PlanRequest.model_validate({"system": SYSTEM, "findings": finding_ids("f1"), "run": run})
+
+
+COMMON_TEXT = "# 合成のWeb基準（試験用）\n\nログイン画面は、患者や利用者の認証に失敗した回数を記録し、続けて失敗した利用者を一時的に止める。\n"
+NO_FINDINGS = {"findings": [], "not_covered": [], "questions": []}
+
+
+@pytest.fixture
+def corpus_with_common(corpus, tmp_path):
+    import json
+
+    catalog = json.loads((corpus / "catalog.json").read_text(encoding="utf-8"))
+    catalog["sources"].append(
+        {
+            "id": "synthetic-web",
+            "title": "合成のWeb基準",
+            "publisher": "試験",
+            "kind": "security_standard",
+            "domain": "common",
+            "group": "synthetic-group",
+            "license_note": "試験用の架空の文書",
+            "documents": [
+                {"id": "synthetic-web-main", "listed_title": "合成のWeb基準", "checked_on": "2026-12-10"}
+            ],
+        }
+    )
+    (corpus / "catalog.json").write_text(json.dumps(catalog, ensure_ascii=False), encoding="utf-8")
+    source = tmp_path / "web.md"
+    source.write_text(COMMON_TEXT, encoding="utf-8")
+    corpus_module.ingest(corpus, "synthetic-web-main", source)
+    return corpus
+
+
+def run_scan(corpus, body):
+    model = FakeModel(NO_FINDINGS)
+    request = ScanRequest.model_validate({"system": SYSTEM, **body})
+    result = scan(request, corpus_module.load_snapshots(corpus), corpus_module.load_catalog(corpus), model)
+    passed = {p["id"].split(":")[0] for p in model.calls[0]["payload"]["passages"]} if model.calls else set()
+    return result, passed
+
+
+def test_traits_keep_domain_documents_out_unless_their_condition_matches(corpus_with_common):
+    # 説明は「患者」を含み、語の重なりだけなら医療の文書も選ばれる。
+    _, passed = run_scan(corpus_with_common, {})
+    assert passed == {"synthetic-main", "synthetic-web-main"}
+
+    result, passed = run_scan(corpus_with_common, {"traits": []})
+    assert passed == {"synthetic-web-main"}
+    assert result["traits"] == []
+    status = {s["source_id"]: s for s in result["sources"]}
+    assert status["synthetic"]["status"] == "not_applicable"
+    assert "診療や健康に関する情報を扱う" in status["synthetic"]["status_label"]
+    assert status["synthetic"]["applies_when"] == ["health_data"]
+    assert status["synthetic-web"]["status"] == "used"
+
+    result, passed = run_scan(corpus_with_common, {"traits": ["health_data"]})
+    assert passed == {"synthetic-main", "synthetic-web-main"}
+    assert {s["status"] for s in result["sources"]} == {"used"}
+
+    # 条件に当てはまらない特徴だけでは、医療の文書は候補にならない。
+    _, passed = run_scan(corpus_with_common, {"traits": ["payment"]})
+    assert passed == {"synthetic-web-main"}
+
+
+def test_source_ids_and_traits_cannot_be_given_together():
+    with pytest.raises(ValueError):
+        ScanRequest.model_validate({"system": SYSTEM, "source_ids": ["synthetic"], "traits": []})
