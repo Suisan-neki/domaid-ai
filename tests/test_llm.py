@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mugiurushi_ai.llm import ModelError, OpenAIModel
+from domaid_ai.llm import ModelError, OpenAIModel
 
 
 class _Stream:

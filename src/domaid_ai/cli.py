@@ -10,11 +10,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import corpus as corpus_module
-from .config import ConfigError, ModelConfig, corpus_dir
+from .config import ConfigError, ModelConfig, corpus_dir, reject_old_names
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="mugiurushi-ai")
+    parser = argparse.ArgumentParser(prog="domaid-ai")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("sources", help="照合に使う文書の一覧と、取り込みの状況")
     ingest = sub.add_parser("ingest", help="文書を取り込む")
@@ -27,6 +27,11 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8787)
     args = parser.parse_args(argv)
+    try:
+        reject_old_names()
+    except ConfigError as error:
+        print(error, file=sys.stderr)
+        return 2
     corpus = corpus_dir()
 
     if args.command == "sources":
@@ -64,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         from .llm import OpenAIModel
         from .server import create_app
 
-        token = os.environ.get("MUGIURUSHI_AI_TOKEN", "")
+        token = os.environ.get("DOMAID_AI_TOKEN", "")
         try:
             config = ModelConfig.from_env()
         except ConfigError as error:
@@ -74,12 +79,12 @@ def main(argv: list[str] | None = None) -> int:
         note = (
             ""
             if config
-            else "運営者が MUGIURUSHI_AI_MODEL と認証（OPENAI_API_KEY または MUGIURUSHI_AI_AUTH=proxy）を設定する必要があります。"
+            else "運営者が DOMAID_AI_MODEL と認証（OPENAI_API_KEY または DOMAID_AI_AUTH=proxy）を設定する必要があります。"
         )
         try:
             app = create_app(token=token, corpus=corpus, model=model, model_note=note)
         except ValueError as error:
-            print(f"MUGIURUSHI_AI_TOKEN: {error}", file=sys.stderr)
+            print(f"DOMAID_AI_TOKEN: {error}", file=sys.stderr)
             return 2
         uvicorn.run(app, host=args.host, port=args.port)
         return 0

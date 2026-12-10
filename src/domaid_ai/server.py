@@ -1,6 +1,6 @@
-"""麦漆から呼ぶHTTP API。
+"""domaidから呼ぶHTTP API。
 
-認証は運営者が設定する共有トークン（ヘッダー X-Mugiurushi-AI-Token）。モデルが未設定なら、
+認証は運営者が設定する共有トークン（ヘッダー X-Domaid-AI-Token）。モデルが未設定なら、
 照合・対話は 503 と未設定の理由を返し、固定の文で代わりに答えない。
 """
 
@@ -68,12 +68,12 @@ class BodyLimit:
 def create_app(*, token: str, corpus: Path, model: Model | None, model_note: str = "") -> FastAPI:
     if len(token) < 16:
         raise ValueError("共有トークンは16文字以上にしてください")
-    app = FastAPI(title="mugiurushi-ai", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="domaid-ai", docs_url=None, redoc_url=None, openapi_url=None)
 
     app.add_middleware(BodyLimit)
 
-    def authorized(x_mugiurushi_ai_token: str = Header(default="")) -> None:
-        if not hmac.compare_digest(x_mugiurushi_ai_token.encode(), token.encode()):
+    def authorized(x_domaid_ai_token: str = Header(default="")) -> None:
+        if not hmac.compare_digest(x_domaid_ai_token.encode(), token.encode()):
             raise HTTPException(status_code=403, detail="トークンが一致しません")
 
     def require_model() -> Model:

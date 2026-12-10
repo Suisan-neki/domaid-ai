@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from mugiurushi_ai import corpus as corpus_module
-from mugiurushi_ai.retrieve import search
+from domaid_ai import corpus as corpus_module
+from domaid_ai.retrieve import search
 
 
 def test_ingest_records_the_hash_and_pages_of_the_file_actually_read(corpus):

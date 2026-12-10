@@ -1,8 +1,8 @@
 import pytest
 
-from mugiurushi_ai import corpus as corpus_module
-from mugiurushi_ai.llm import FakeModel
-from mugiurushi_ai.scan import ScanError, ScanRequest, scan
+from domaid_ai import corpus as corpus_module
+from domaid_ai.llm import FakeModel
+from domaid_ai.scan import ScanError, ScanRequest, scan
 
 SYSTEM = {
     "summary": "OpenEMRで診療記録（SOAP）を保存する。Apacheのアクセスログに要求のURLが残る。",
@@ -106,7 +106,7 @@ def test_without_matching_passages_the_model_is_not_called(tmp_path, corpus):
         ("code_review", "human"),
     ],
 )
-def test_only_judged_methods_are_marked_as_checkable_by_a_mugiurushi_trial(corpus, method, support):
+def test_only_judged_methods_are_marked_as_checkable_by_a_domaid_trial(corpus, method, support):
     result, _ = run(
         corpus, {"findings": [finding(verification={"method": method, "how": "x"})], "not_covered": []}
     )
@@ -256,8 +256,8 @@ class _first_passage_model:
 
 def test_every_source_with_matching_text_gets_a_passage_before_the_rest_are_filled(tmp_path):
     """全体の順位で上位を占める出典があっても、重なる断片のある出典にはそれぞれ1件以上を渡す。"""
-    from mugiurushi_ai.corpus import Chunk
-    from mugiurushi_ai.retrieve import select
+    from domaid_ai.corpus import Chunk
+    from domaid_ai.retrieve import select
 
     ranked = [Chunk(f"a:p1:{n}", "a", "a-main", "1", "") for n in range(5)] + [
         Chunk("b:p1:1", "b", "b-main", "1", ""),
