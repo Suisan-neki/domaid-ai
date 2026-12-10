@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 CHUNK_CHARS = 1200
 SNAPSHOT = "snapshot.json"
@@ -46,15 +46,53 @@ class Source(BaseModel):
     title: str
     publisher: str
     kind: str
+    # 文書が想定する分野（Catalog.domains のキー）。分野を問わない文書は common。
+    domain: str
+    # 画面で並べる分類（Catalog.groups の id）。
+    group: str
     page_url: str | None = None
     license_note: str
     documents: list[Document] = Field(default_factory=list)
 
 
+class Group(BaseModel):
+    id: str
+    label: str
+
+
 class Catalog(BaseModel):
+    """照合に使う文書の一覧。分野（domains）と分類（groups）は一覧の側で定め、コードには書かない。
+
+    domaid の画面は、照合の応答に含まれる分類の表示名と順番をそのまま使う。
+    """
+
     schema_version: int
     note: str
+    # 分野のキーと表示名。common は分野を問わない文書に使う。
+    domains: dict[str, str]
+    # 分類。並びは画面に示す順番。
+    groups: list[Group]
     sources: list[Source]
+
+    @model_validator(mode="after")
+    def _references_are_known(self) -> Catalog:
+        if "common" not in self.domains:
+            raise ValueError("domains には、分野を問わない文書に使う common が必要です")
+        group_ids = [g.id for g in self.groups]
+        if len(set(group_ids)) != len(group_ids):
+            raise ValueError("groups の id が重複しています")
+        for source in self.sources:
+            if source.domain not in self.domains:
+                raise ValueError(f"{source.id} の domain が domains にありません: {source.domain}")
+            if source.group not in group_ids:
+                raise ValueError(f"{source.id} の group が groups にありません: {source.group}")
+        return self
+
+    def domain_label(self, source: Source) -> str:
+        return self.domains[source.domain]
+
+    def group_label(self, source: Source) -> str:
+        return next(g.label for g in self.groups if g.id == source.group)
 
     def find(self, document_id: str) -> tuple[Source, Document]:
         for source in self.sources:

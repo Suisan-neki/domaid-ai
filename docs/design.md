@@ -6,6 +6,8 @@
 
 本人の要望（2026年11月5日）：①さまざまな医療情報系のガイドラインや品質保証の規格に則っているかをスキャンできるAI、②対話によってテスト範囲を決め、検証とテスト結果を提示できるAI。対象文書は「国内の公開ガイドライン」「医療機器ソフトウェアの規制」「セキュリティの公開基準」から始める（本人の選択）。
 
+2026-12-10 追記：domaid は医療専用から、ドメイン知識を持つ人を支援する汎用の基盤へ広げる（本人の方針：「domaidからは医療固有の基盤をどんどん抜いていかないといけない」）。医療の文書は消さず、照合の一覧の中で分野 `medical` のまとまりとして残す（本人の判断、2026-12-10）。AIへの指示文は分野を固定せず、断片ごとに文書の分野を渡す。
+
 ## 責務の分担
 
 | 処理 | 担当 | 確かなこと |
@@ -25,8 +27,8 @@
 | 経路 | 入力 | 出力 |
 | --- | --- | --- |
 | `GET /v1/health` | — | モデルの設定状況、取り込み済みの文書 |
-| `GET /v1/sources` | — | 文書の一覧と取り込みの記録 |
-| `POST /v1/scan` | `system.summary`、`system.excerpts[{ref,text}]`、任意の `system.code_commit` と `system.screens`、`source_ids`、`max_passages`、`answers[{question,answer}]`（ヒアリングの回答） | `findings[{status:"candidate", requirement, relevance, citations[{passage_id, source_id, document_id, source, document, version, page, origin, sha256, fetched_at, excerpt}], system_refs, verification{method, method_label, support, support_label, executable_check, how}, unknowns, patient_data, priority}]`、`questions[{id,text,why,options}]`（ヒアリングの質問）、`priority_rule`、`not_covered`、`passages`、`limits` 候補の文（`requirement`）は、断片の要求をこのシステムに当てはめた具体的な一文にさせる（2026-11-21）。システムの説明とコードの抜粋にある言葉を使い、規程や権限の定めがシステムの動作に表れる場合は、その動作を書かせる。断片にない要求は足させず、当てはめ方が分からないときは断片の要求のまま書いて `unknowns` に分からない点を書かせる。根拠の断片の検証は変えていない。ヒアリングの質問（`questions`）は、答えによって試験で確かめられる候補の期待する結果が変わることだけに絞らせ、多くとも3件にする（2026-11-21。それまでは「照合や試験の組み立てに影響すること」を最大5件）。運用の予定や将来の計画のように、答えても試験の期待が変わらないことは質問にせず、必要なら候補の `unknowns` に書かせる |
+| `GET /v1/sources` | — | 文書の一覧と取り込みの記録、分野（`domains`）と分類（`groups`） |
+| `POST /v1/scan` | `system.summary`、`system.excerpts[{ref,text}]`、任意の `system.code_commit` と `system.screens`、`source_ids`、`max_passages`、`answers[{question,answer}]`（ヒアリングの回答） | `findings[{status:"candidate", requirement, relevance, citations[{passage_id, source_id, document_id, domain, domain_label, group, group_label, source, document, version, page, origin, sha256, fetched_at, excerpt}], system_refs, verification{method, method_label, support, support_label, executable_check, how}, unknowns, personal_data, patient_data, priority}]`、`groups[{id,label}]`（画面で候補を並べる分類と順番）、`questions[{id,text,why,options}]`（ヒアリングの質問）、`priority_rule`、`not_covered`、`passages`、`limits` 候補の文（`requirement`）は、断片の要求をこのシステムに当てはめた具体的な一文にさせる（2026-11-21）。システムの説明とコードの抜粋にある言葉を使い、規程や権限の定めがシステムの動作に表れる場合は、その動作を書かせる。断片にない要求は足させず、当てはめ方が分からないときは断片の要求のまま書いて `unknowns` に分からない点を書かせる。根拠の断片の検証は変えていない。ヒアリングの質問（`questions`）は、答えによって試験で確かめられる候補の期待する結果が変わることだけに絞らせ、多くとも3件にする（2026-11-21。それまでは「照合や試験の組み立てに影響すること」を最大5件）。運用の予定や将来の計画のように、答えても試験の期待が変わらないことは質問にせず、必要なら候補の `unknowns` に書かせる |
 | `POST /v1/ask` | `question`、任意の `system` | 断片だけを根拠にした `answer`、`citations`（出典の形は scan と同じ）、`grounded`（根拠の断片があったか） |
 | `POST /v1/plan` | `system`（scan と同じ形）、`findings[{id,requirement,how,source?}]`、`answers`、`evidence[{ref,text}]?`、`run{runtime,entrypoints}?` | 試験の案 `tests[{id,name,kind,finding_ids,steps,pass,observation,trial?,trial_note?}]`、`not_planned[{finding_id,reason}]`。同じ候補を二つの試験に入れない。観測の種類は判定に使える種類だけ。案は人が了承するまで実行されない。`source: "concern"` の候補は、コードをたどって出た懸念で、懸念が起きていないことを確かめる試験にする（省略はガイドラインの候補。モデルへ渡す形も従来どおり）。`evidence` は懸念の候補の根拠の行の前後（行番号つき、`ref` は「パス:最初の行-最後の行」）で、照合で読んだファイルの抜粋とは別に渡す。照合をしていない懸念だけの案では、`system.excerpts` は空で、`evidence` だけがある。`ref` の末尾の `@コミット` は、前のコミットから引き継いだ懸念の根拠で、そのコミットの行であることを指示文で伝える |
 | `POST /v1/dialogue/turn` | `system`、`concern`、`messages`、`current_aspects` | `reply`、`questions`、`aspects[{aspect{id,text,origin,observation,trial_checks:[]}, support, rationale, unknowns}]`、`out_of_scope`、`status:"draft"` |
@@ -48,7 +50,15 @@
 
 `sources` は、指定した出典（指定がなければ一覧のすべて）ごとの状態をサーバーが返す：`not_in_catalog`（一覧にない）・`not_ingested`（取り込まれていない）・`not_selected`（取り込み済みだが、モデルに渡していない。`matched_passages` が1以上なら渡す件数に選ばれなかった（出典ごとに最上位の1件を先に選び、残りを全体の順位で埋める。出典の数が `max_passages`（既定20）より多い場合に起きる）、0なら説明と語が重なる断片が無かった。どちらも、その出典に該当する要求が無いことは示さない）・`used`（断片をモデルに渡した）。モデルの `not_covered` には任せない。
 
-優先度（`priority`）はモデルに決めさせず、決まった規則で付ける：該当の見込みが `likely` で患者の情報に関わる（`patient_data`）要求は `high`、どちらか一方なら `medium`、どちらでもなければ `low`。
+優先度（`priority`）はモデルに決めさせず、決まった規則で付ける：該当の見込みが `likely` で個人に関する情報に関わる（`personal_data`）要求は `high`、どちらか一方なら `medium`、どちらでもなければ `low`。`patient_data` は `personal_data` と同じ値を返す移行のための旧名で、domaid が `personal_data` を読むようになったら外す（2026-12-10）。
+
+### 分野と分類（`corpus/catalog.json`）
+
+照合の一覧は、各出典に分野（`domain`。`domains` のキー）と分類（`group`。`groups` の `id`）を持つ。分野を問わない文書（OWASP、NIST、IPA、個人情報保護法の通則編）は `common`、医療向けの文書は `medical` である。一覧にない分野や分類を指す出典があれば、一覧を読み込むときに拒否する。
+
+- モデルへ渡す断片には、その文書の分野の表示名（`domain`）を添える。指示文では、システムの説明から分野が合わないと分かる断片を候補の根拠にしないよう伝える。
+- 出典（`citations`）と出典ごとの状態（`sources`）に分野と分類を入れ、照合の応答に分類の一覧（`groups`）を入れる。domaid の画面は、文書のIDと分類の対応を自分で持たず、この値で候補を並べる（domaid の側の変更は別のPR）。
+- 照合する出典を分野で絞るには、従来どおり `source_ids` で出典を指定する。分野を指定する入力はまだない。
 
 取り込みは文書ごとに、取得記録（取得先・取得日・SHA-256）と断片を一つのファイル（`corpus/data/<文書ID>/snapshot.json`）にまとめ、一時ファイルから置き換える。照合は一度に読んだスナップショットから断片と取得記録を取るため、照合と同時に新版を取り込んでも、旧版の本文に新版のSHA-256を付けない。取り込みに失敗した場合は、以前の有効な版が残る。
 
@@ -71,7 +81,7 @@
 - OpenAIへ送るのは、公開文書の断片、開発者が書いたシステムの説明・コードの抜粋、domaidの結果のうち確認項目の文と部分ごとの状態・説明だけ。
 - 非公開のリポジトリのコードの抜粋は、利用者が送ることを選び、domaidの送る前の確認で内容と SHA-256 を確かめた場合だけ送る。本人の判断（2026-11-16）：「非公開のリポジトリもユーザーがリクエストしてきてるならできたほうがいい」。このサービスは受け取ったコードが公開か非公開かを区別できないので、確認はdomaidが行う。送ったコードは、`store=False` でも不正利用の監視のためのログなどとして OpenAI 側に残りうる（下の項目）。認証情報を含むファイル（`.env` など）は送らない。
 - コードをたどる往復（`/v1/investigate`）で送るのは、domaidが固定したコミットから返した検索の結果、ファイルの一覧、読み取った範囲である。送る前の確認は、送るたびの内容とSHA-256ではなく、最初に一度、人が範囲（リポジトリ、コミット、送らないパス、往復と量の上限、対象の操作）を了承する形にする（2026-11-16に決定。domaidの側で作る。Suisan-neki/domaid#230）。秘密の値を持つことが多い種類のファイル（`.env`、鍵ファイルなど）は、domaidが送らない。
-- 接続の試験とデモは架空のデータだけで行う。実患者の情報・生のログ・認証情報は送らない。domaidから呼ぶときも、実行記録の生ログや画面写真、試験用の認証情報は送らない。
+- 接続の試験とデモは架空のデータだけで行う。実在の人の個人情報（医療なら実在の患者の情報）・生のログ・認証情報は送らない。domaidから呼ぶときも、実行記録の生ログや画面写真、試験用の認証情報は送らない。
 - 応答は `store=False` で送る。これは Responses の応答を OpenAI 側に保存させない設定で、不正利用の監視のためのログなど、ほかの保存を止めるものではない（[OpenAIのデータの扱い](https://developers.openai.com/api/docs/guides/your-data)）。
 - モデルの接続先・APIキー・共有トークンは運営者がサーバー側で設定する。domaidの画面から入力させない。
 

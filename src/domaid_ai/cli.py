@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         catalog = corpus_module.load_catalog(corpus)
         records = corpus_module.records(corpus)
         for source in catalog.sources:
-            print(f"{source.id}  {source.title}（{source.publisher}）")
+            print(f"{source.id}  {source.title}（{source.publisher}、分野：{catalog.domain_label(source)}）")
             for d in source.documents:
                 state = (
                     f"取り込み済み {records[d.id].fetched_at} sha256={records[d.id].sha256[:12]}…"

@@ -1,12 +1,40 @@
 {
   "schema_version": 1,
   "note": "照合に使う文書の一覧。題名と取得先は、公開元の掲載ページで確認した日付（checked_on）の情報。版の名称（version）は、取り込んだ文書を人が確認して記入する。取り込んだ本文はリポジトリに入れず、corpus/data/ に取得日とSHA-256とともに保存する。",
+  "domains": {
+    "common": "分野を問わない",
+    "medical": "医療"
+  },
+  "groups": [
+    {
+      "id": "medical-security",
+      "label": "3省2ガイドライン"
+    },
+    {
+      "id": "privacy",
+      "label": "個人情報保護法のガイドライン"
+    },
+    {
+      "id": "web",
+      "label": "Webアプリケーションの技術基準"
+    },
+    {
+      "id": "medical-device",
+      "label": "医療機器"
+    },
+    {
+      "id": "nist",
+      "label": "NISTの基準（参考）"
+    }
+  ],
   "sources": [
     {
       "id": "mhlw-security",
       "title": "医療情報システムの安全管理に関するガイドライン",
       "publisher": "厚生労働省",
       "kind": "domestic_guideline",
+      "domain": "medical",
+      "group": "medical-security",
       "page_url": "https://www.mhlw.go.jp/stf/shingi/0000516275_00006.html",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -52,6 +80,8 @@
       "title": "医療情報を取り扱う情報システム・サービスの提供事業者における安全管理ガイドライン",
       "publisher": "総務省・経済産業省",
       "kind": "domestic_guideline",
+      "domain": "medical",
+      "group": "medical-security",
       "page_url": "https://www.soumu.go.jp/menu_news/s-news/01ryutsu06_02000427.html",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -70,6 +100,8 @@
       "title": "医療・介護関係事業者における個人情報の適切な取扱いのためのガイダンス",
       "publisher": "個人情報保護委員会・厚生労働省",
       "kind": "domestic_guideline",
+      "domain": "medical",
+      "group": "privacy",
       "page_url": "https://www.ppc.go.jp/personalinfo/legal/iryoukaigo_guidance/",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -94,6 +126,8 @@
       "title": "プログラムの医療機器該当性に関するガイドライン",
       "publisher": "厚生労働省",
       "kind": "medical_device_regulation",
+      "domain": "medical",
+      "group": "medical-device",
       "page_url": null,
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -111,6 +145,8 @@
       "title": "OWASP Application Security Verification Standard",
       "publisher": "OWASP Foundation",
       "kind": "security_standard",
+      "domain": "common",
+      "group": "web",
       "page_url": "https://github.com/OWASP/ASVS",
       "license_note": "CC BY-SA 4.0（リポジトリの LICENSE.md）。",
       "documents": [
@@ -132,6 +168,8 @@
       "title": "NIST SP 800-53 Security and Privacy Controls for Information Systems and Organizations",
       "publisher": "NIST",
       "kind": "security_standard",
+      "domain": "common",
+      "group": "nist",
       "page_url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
       "license_note": "米国政府の著作物。利用条件は公開元による。",
       "documents": [
@@ -149,6 +187,8 @@
       "title": "医療機関・薬局におけるサイバーセキュリティ対策チェックリスト",
       "publisher": "厚生労働省",
       "kind": "domestic_guideline",
+      "domain": "medical",
+      "group": "medical-security",
       "page_url": "https://www.mhlw.go.jp/stf/shingi/0000516275_00006.html",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -173,6 +213,8 @@
       "title": "個人情報の保護に関する法律についてのガイドライン（通則編）",
       "publisher": "個人情報保護委員会",
       "kind": "domestic_guideline",
+      "domain": "common",
+      "group": "privacy",
       "page_url": "https://www.ppc.go.jp/personalinfo/legal/guidelines_tsusoku/",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -190,6 +232,8 @@
       "title": "医療機器のサイバーセキュリティ導入に関する手引書",
       "publisher": "厚生労働省",
       "kind": "medical_device_regulation",
+      "domain": "medical",
+      "group": "medical-device",
       "page_url": null,
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -207,6 +251,8 @@
       "title": "安全なウェブサイトの作り方",
       "publisher": "独立行政法人情報処理推進機構（IPA）",
       "kind": "security_standard",
+      "domain": "common",
+      "group": "web",
       "page_url": "https://www.ipa.go.jp/security/vuln/websecurity/about.html",
       "license_note": "公開文書。利用条件は公開元のサイトの利用規約による。",
       "documents": [
@@ -224,6 +270,8 @@
       "title": "NIST Cybersecurity Framework",
       "publisher": "NIST",
       "kind": "security_standard",
+      "domain": "common",
+      "group": "nist",
       "page_url": null,
       "license_note": "米国政府の著作物。利用条件は公開元による。",
       "documents": [
@@ -241,6 +289,8 @@
       "title": "OWASP Top 10",
       "publisher": "OWASP Foundation",
       "kind": "security_standard",
+      "domain": "common",
+      "group": "web",
       "page_url": "https://github.com/OWASP/Top10",
       "license_note": "CC BY-SA 4.0（リポジトリの LICENSE）。",
       "documents": [

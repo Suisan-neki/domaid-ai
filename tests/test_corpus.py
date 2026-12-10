@@ -1,5 +1,6 @@
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -54,3 +55,61 @@ def test_spaces_inserted_between_japanese_characters_by_pdf_extraction_are_remov
     assert corpus_module.normalize("医 療 ・ 介 護 関 係 事 業 者") == "医療・介護関係事業者"
     assert corpus_module.normalize("NIST SP 800-53 の 管理策") == "NIST SP 800-53 の管理策"
     assert corpus_module.split("第 7.0 版\n概 説 編") == ["第 7.0 版 概説編"]
+
+
+def catalog_with(**changes) -> dict:
+    catalog = {
+        "schema_version": 1,
+        "note": "試験用",
+        "domains": {"common": "分野を問わない"},
+        "groups": [{"id": "web", "label": "Web"}],
+        "sources": [
+            {
+                "id": "s",
+                "title": "架空",
+                "publisher": "試験",
+                "kind": "security_standard",
+                "domain": "common",
+                "group": "web",
+                "license_note": "試験用",
+            }
+        ],
+    }
+    for key, value in changes.items():
+        if key in catalog:
+            catalog[key] = value
+        else:
+            catalog["sources"][0][key] = value
+    return catalog
+
+
+def test_catalog_accepts_known_domain_and_group():
+    corpus_module.Catalog.model_validate(catalog_with())
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"domain": "finance"},
+        {"group": "unknown"},
+        {"domains": {"medical": "医療"}, "domain": "medical"},
+        {"groups": [{"id": "web", "label": "Web"}, {"id": "web", "label": "重複"}]},
+    ],
+)
+def test_catalog_rejects_unknown_domain_or_group(changes):
+    with pytest.raises(ValueError):
+        corpus_module.Catalog.model_validate(catalog_with(**changes))
+
+
+def test_repository_catalog_is_valid_and_every_medical_source_is_marked():
+    catalog = corpus_module.load_catalog(Path(__file__).resolve().parents[1] / "corpus")
+    # 医療向けの文書は、分野を medical にして分ける。分野を問わない文書と混ぜない。
+    medical = {s.id for s in catalog.sources if s.domain == "medical"}
+    assert medical == {
+        "mhlw-security",
+        "provider-security",
+        "ppc-medical-guidance",
+        "mhlw-samd",
+        "mhlw-cyber-checklist",
+        "mhlw-device-cyber",
+    }

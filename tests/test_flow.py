@@ -11,7 +11,7 @@ SYSTEM = {
 }
 
 
-def test_priority_is_a_fixed_rule_from_relevance_and_patient_data():
+def test_priority_is_a_fixed_rule_from_relevance_and_personal_data():
     assert priority("likely", True) == "high"
     assert priority("likely", False) == "medium"
     assert priority("possible", True) == "medium"
@@ -29,7 +29,7 @@ def test_scan_returns_hearing_questions_and_rule_based_priority(corpus):
                     "system_refs": [],
                     "verification": {"method": "container_log", "how": "ログを読む"},
                     "unknowns": [],
-                    "patient_data": True,
+                    "personal_data": True,
                 }
             ],
             "not_covered": [],
@@ -46,8 +46,18 @@ def test_scan_returns_hearing_questions_and_rule_based_priority(corpus):
         {"system": SYSTEM, "answers": [{"question": "院外から使いますか", "answer": "院内だけ"}]}
     )
     result = scan(request, corpus_module.load_snapshots(corpus), corpus_module.load_catalog(corpus), model)
-    assert result["findings"][0]["priority"] == "high" and result["findings"][0]["patient_data"] is True
-    assert result["findings"][0]["citations"][0]["source_id"] == "synthetic"
+    finding = result["findings"][0]
+    assert finding["priority"] == "high" and finding["personal_data"] is True
+    # 移行の間は旧名でも同じ値を返す。
+    assert finding["patient_data"] is True
+    citation = finding["citations"][0]
+    assert citation["source_id"] == "synthetic"
+    assert (citation["domain"], citation["domain_label"]) == ("medical", "医療")
+    assert (citation["group"], citation["group_label"]) == ("synthetic-group", "合成の分類")
+    assert result["groups"] == [{"id": "synthetic-group", "label": "合成の分類"}]
+    assert result["sources"][0]["domain"] == "medical" and result["sources"][0]["group"] == "synthetic-group"
+    # モデルには、断片ごとに文書の分野を渡す。
+    assert {p["domain"] for p in model.calls[0]["payload"]["passages"]} == {"医療"}
     assert result["questions"] == [
         {
             "id": "q1",
