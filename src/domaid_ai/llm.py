@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from .config import ModelConfig
@@ -21,6 +22,17 @@ class ModelError(RuntimeError):
 Segment = tuple[str, bool]
 
 
+@dataclass(frozen=True)
+class WebSearch:
+    """モデルに使わせるWeb検索。検索先は allowed_domains のホスト（とその下位のホスト）に限る。
+
+    検索の結果はモデルが読むだけで、サーバーはモデルが挙げたURLを自分で取得して確かめる（collect.py）。
+    """
+
+    allowed_domains: tuple[str, ...]
+    max_uses: int = 5
+
+
 class Model(Protocol):
     name: str
 
@@ -32,12 +44,14 @@ class Model(Protocol):
         schema: dict[str, Any],
         name: str,
         segments: list[Segment] | None = None,
+        web_search: WebSearch | None = None,
     ) -> tuple[dict, dict[str, Any]]:
         """instructions を指示、payload を資料として渡し、schema に合うJSONと、呼び出しの記録を返す。
 
         segments を渡したときは、payload の代わりに、その部分を順にメッセージとして渡し、区切りの印のある部分の
         終わりにキャッシュの区切りを置く。往復のたびに後ろへ足していく入力で、前の回の入力をキャッシュから読むため。
         記録には、指定したモデル名と、APIが返したモデル名・応答のID・使ったトークン数を入れる。
+        web_search を渡したときは、モデルにWeb検索を使わせる。使えない提供元では ModelError にする。
         """
         ...
 
@@ -57,7 +71,14 @@ class OpenAIModel:
         schema: dict[str, Any],
         name: str,
         segments: list[Segment] | None = None,
+        web_search: WebSearch | None = None,
     ) -> tuple[dict, dict[str, Any]]:
+        if web_search is not None:
+            # OpenAI の web_search は、キーが期限切れのため実際のAPIで確かめられていない（2026-12-10）。
+            # 確かめていない呼び方で収集の候補を作らない。
+            raise ModelError(
+                "Web検索を使う処理（文書の収集）は DOMAID_AI_PROVIDER=anthropic のときだけ使えます"
+            )
         if segments is None:
             prompt: dict[str, Any] = {
                 "instructions": instructions,
@@ -165,6 +186,10 @@ class AnthropicModel:
     # 断り（stop_reason が refusal）のとき、同じ要求を API 側で既定の代わりのモデルに回す。
     # 代わりのモデルを持たないモデルでは、指定したモデルだけで実行される（断りはそのまま返る）。
     FALLBACK_BETA = "server-side-fallback-2026-07-01"
+    # Web検索（検索結果の絞り込みつき。Claude 4.6 以降）。構造化出力と併用できることを 2026-12-10 に実際のAPIで確認した。
+    WEB_SEARCH_TOOL = "web_search_20260318"
+    # 検索の途中で止まった応答（pause_turn）を続けさせる回数の上限。
+    MAX_RESUMES = 3
 
     def __init__(self, config: ModelConfig):
         from anthropic import Anthropic
@@ -181,6 +206,7 @@ class AnthropicModel:
         schema: dict[str, Any],
         name: str,
         segments: list[Segment] | None = None,
+        web_search: WebSearch | None = None,
     ) -> tuple[dict, dict[str, Any]]:
         if segments is None:
             content = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
@@ -189,20 +215,48 @@ class AnthropicModel:
         output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": schema}}
         if self.effort:
             output_config["effort"] = self.effort
+        extra: dict[str, Any] = {}
+        if web_search is not None:
+            extra["tools"] = [
+                {
+                    "type": self.WEB_SEARCH_TOOL,
+                    "name": "web_search",
+                    "max_uses": web_search.max_uses,
+                    "allowed_domains": list(web_search.allowed_domains),
+                }
+            ]
+        messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
+        searches = 0
         try:
-            with self._client.beta.messages.stream(
-                model=self.name,
-                max_tokens=self.MAX_TOKENS,
-                system=instructions,
-                messages=[{"role": "user", "content": content}],
-                output_config=output_config,
-                betas=[self.FALLBACK_BETA],
-                fallbacks="default",
-            ) as stream:
-                message = stream.get_final_message()
+            for _ in range(self.MAX_RESUMES + 1):
+                with self._client.beta.messages.stream(
+                    model=self.name,
+                    max_tokens=self.MAX_TOKENS,
+                    system=instructions,
+                    messages=messages,
+                    output_config=output_config,
+                    betas=[self.FALLBACK_BETA],
+                    fallbacks="default",
+                    **extra,
+                ) as stream:
+                    message = stream.get_final_message()
+                searches += (
+                    getattr(
+                        getattr(getattr(message, "usage", None), "server_tool_use", None),
+                        "web_search_requests",
+                        0,
+                    )
+                    or 0
+                )
+                if getattr(message, "stop_reason", None) != "pause_turn":
+                    break
+                # サーバー側の検索の繰り返しが上限で止まった。応答をそのまま足して送り直すと続きから再開する。
+                messages = [*messages, {"role": "assistant", "content": message.content}]
         except Exception as error:  # SDKの例外の種類を利用者へそのまま見せない
             raise ModelError(f"モデルの呼び出しに失敗しました: {type(error).__name__}") from error
         stop = getattr(message, "stop_reason", None)
+        if stop == "pause_turn":
+            raise ModelError(f"Web検索が{self.MAX_RESUMES}回の再開でも終わりませんでした")
         if stop in ("refusal", "max_tokens"):
             raise ModelError(f"モデルの応答がJSONではありません（{_why_not_json_anthropic(message)}）")
         text = "".join(
@@ -231,6 +285,7 @@ class AnthropicModel:
             "output_tokens": getattr(usage, "output_tokens", None),
             "cached_input_tokens": read,
             "cache_write_tokens": written,
+            **({"web_search_requests": searches} if web_search is not None else {}),
         }
 
 
@@ -293,6 +348,7 @@ class FakeModel:
         schema: dict[str, Any],
         name: str,
         segments: list[Segment] | None = None,
+        web_search: WebSearch | None = None,
     ) -> tuple[dict, dict[str, Any]]:
         self.calls.append(
             {
@@ -301,6 +357,7 @@ class FakeModel:
                 "schema": schema,
                 "name": name,
                 "segments": segments,
+                "web_search": web_search,
             }
         )
         if not self._responses:

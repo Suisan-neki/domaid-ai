@@ -16,6 +16,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -56,6 +57,10 @@ class Source(BaseModel):
     page_url: str | None = None
     license_note: str
     documents: list[Document] = Field(default_factory=list)
+    # 人が選んで一覧に載せた文書（curated）か、モデルが挙げた候補を人が了承して足した文書（collected）か。
+    origin: Literal["curated", "collected"] = "curated"
+    # collected のときの了承の記録（了承した人、日時、候補を挙げたモデルの呼び出し）。
+    collected: dict[str, Any] | None = None
 
 
 class Group(BaseModel):
@@ -90,6 +95,20 @@ class Trait(BaseModel):
     signals: Signals
 
 
+class Collect(BaseModel):
+    """文書の収集の設定。モデルが挙げた候補のうち、ホストがこの一覧にあるものだけを取得して確かめる。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 許可するホスト。そのホストか、その下位のホスト（例：go.jp なら www.mhlw.go.jp）を許す。
+    allowed_hosts: list[str] = Field(default_factory=list)
+    note: str = ""
+
+    def allows(self, host: str) -> bool:
+        host = host.lower().rstrip(".")
+        return any(host == h or host.endswith(f".{h}") for h in self.allowed_hosts)
+
+
 class Catalog(BaseModel):
     """照合に使う文書の一覧。分野（domains）と分類（groups）は一覧の側で定め、コードには書かない。
 
@@ -105,6 +124,7 @@ class Catalog(BaseModel):
     # 推定する特徴。分野の文書を選ぶ条件に使う。
     traits: list[Trait] = Field(default_factory=list)
     sources: list[Source]
+    collect: Collect = Field(default_factory=Collect)
 
     @model_validator(mode="after")
     def _references_are_known(self) -> Catalog:
@@ -130,6 +150,11 @@ class Catalog(BaseModel):
                 raise ValueError(f"{source.id} は分野の文書なので applies_when が必要です")
             if source.domain == "common" and source.applies_when:
                 raise ValueError(f"{source.id} は分野を問わない文書なので applies_when を付けません")
+            if (source.origin == "collected") != (source.collected is not None):
+                raise ValueError(f"{source.id} の origin と了承の記録（collected）が合いません")
+        source_ids = [s.id for s in self.sources]
+        if len(set(source_ids)) != len(source_ids):
+            raise ValueError("sources の id が重複しています")
         return self
 
     def applicable(self, source: Source, traits: set[str]) -> bool:
@@ -272,12 +297,21 @@ def git_markdown(location: GitLocation) -> list[tuple[str, str]]:
         return [(p.name, p.read_text(encoding="utf-8")) for p in sorted(root.glob("*.md"))]
 
 
-def ingest(corpus: Path, document_id: str, file: Path | None = None) -> IngestRecord:
-    """文書を取り込み、`corpus/data/<文書ID>/` に記録と断片を保存する。"""
+def ingest(
+    corpus: Path, document_id: str, file: Path | None = None, fetched: bytes | None = None
+) -> IngestRecord:
+    """文書を取り込み、`corpus/data/<文書ID>/` に記録と断片を保存する。
+
+    fetched は、直前に document.url から取得した本文（収集の了承で、確かめた本文をそのまま取り込むため）。
+    """
     catalog = load_catalog(corpus)
     source, document = catalog.find(document_id)
     pages: list[tuple[str, str]]
-    if file is not None:
+    if fetched is not None and document.url:
+        data = fetched
+        origin = document.url
+        pages = _pages_of(document.url, data)
+    elif file is not None:
         data = file.read_bytes()
         origin = f"file:{file.name}（運営者が取得したファイル。取得元: {document.url or document.git}）"
         pages = _pages_of(file.name, data)
@@ -327,6 +361,11 @@ def ingest(corpus: Path, document_id: str, file: Path | None = None) -> IngestRe
     finally:
         temporary.unlink(missing_ok=True)
     return record
+
+
+def pages_of(name: str, data: bytes) -> list[tuple[str, str]]:
+    """（ページ、本文）の並び。PDF・Markdown・テキスト以外は ValueError。"""
+    return _pages_of(name, data)
 
 
 def _pages_of(name: str, data: bytes) -> list[tuple[str, str]]:

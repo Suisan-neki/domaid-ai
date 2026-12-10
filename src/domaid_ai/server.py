@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hmac
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 
 from . import corpus as corpus_module
+from .collect import ApproveRequest, CollectError, ProposeRequest, approve, propose
 from .dialogue import DialogueError, ExplainRequest, TurnRequest, explain, turn
 from .flow import AskRequest, FlowError, PlanRequest, ask, plan
 from .investigate import InvestigateError, InvestigateRequest, investigate
@@ -66,7 +68,14 @@ class BodyLimit:
         await JSONResponse({"error": "入力は1MiBまでです"}, status_code=413)(scope, receive, send)
 
 
-def create_app(*, token: str, corpus: Path, model: Model | None, model_note: str = "") -> FastAPI:
+def create_app(
+    *,
+    token: str,
+    corpus: Path,
+    model: Model | None,
+    model_note: str = "",
+    fetch: Callable[[str], bytes] = corpus_module.fetch_url,
+) -> FastAPI:
     if len(token) < 16:
         raise ValueError("共有トークンは16文字以上にしてください")
     app = FastAPI(title="domaid-ai", docs_url=None, redoc_url=None, openapi_url=None)
@@ -113,8 +122,29 @@ def create_app(*, token: str, corpus: Path, model: Model | None, model_note: str
 
     @app.post("/v1/profile", dependencies=[Depends(authorized)])
     def profile_endpoint(body: ProfileRequest):
-        # 決定的な手がかりだけで推定するので、モデルが未設定でも答える。
-        return profile(body, corpus_module.load_catalog(corpus))
+        # モデルが未設定・失敗のときも、決定的な手がかりだけで答える（use_model を指定したときだけモデルを呼ぶ）。
+        return profile(body, corpus_module.load_catalog(corpus), model)
+
+    @app.post("/v1/sources/propose", dependencies=[Depends(authorized)])
+    def propose_endpoint(body: ProposeRequest, model: Model = Depends(require_model)):
+        try:
+            return propose(body, corpus_module.load_catalog(corpus), model, fetch)
+        except CollectError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except ModelError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @app.post("/v1/sources/collected", dependencies=[Depends(authorized)])
+    def approve_endpoint(body: ApproveRequest):
+        # 人が了承した候補を一覧に足して取り込む。モデルは呼ばない。
+        try:
+            return approve(body, corpus, fetch)
+        except CollectError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except (OSError, ValueError) as error:
+            raise HTTPException(
+                status_code=502, detail=f"取得または取り込みに失敗しました: {error}"[:500]
+            ) from error
 
     @app.post("/v1/scan", dependencies=[Depends(authorized)])
     def scan_endpoint(body: ScanRequest, model: Model = Depends(require_model)):
