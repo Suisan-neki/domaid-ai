@@ -1,6 +1,7 @@
 """文書の収集（候補→サーバーの確かめ→人の了承）。偽のモデルと、取得の代わりの関数と、架空の文書だけを使う。"""
 
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -26,13 +27,23 @@ DOC = "# 架空の決済セキュリティ手引き（試験用）\n\nカード�
 def allowed(corpus):
     path = corpus / "catalog.json"
     raw = json.loads(path.read_text(encoding="utf-8"))
-    raw["collect"] = {"publishers": [{"host": "go.jp", "name": "架空の政府機関"}], "note": "試験"}
-    for trait in raw["traits"]:
-        if trait["id"] == "payment":
-            trait["publishers"] = [
-                {"host": "card.example.org", "name": "架空のカード業界団体"},
-                {"host": "paid.example.org", "name": "架空の有償基準", "fetch": "manual", "note": "会員向け"},
-            ]
+    raw["publishers"] = [
+        {"host": "go.jp", "name": "架空の政府機関", "kind": "government"},
+        # 分野の発行元は、洗い出しで見つけて人が了承したものを足す（ここではその状態を作る）。
+        {
+            "host": "card.example.org",
+            "name": "架空のカード業界団体",
+            "kind": "industry",
+            "applies_to": ["payment"],
+        },
+        {
+            "host": "paid.example.org",
+            "name": "架空の有償基準",
+            "applies_to": ["payment"],
+            "fetch": "manual",
+            "note": "会員向け",
+        },
+    ]
     path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
     return corpus
 
@@ -293,3 +304,22 @@ def test_an_industry_host_is_refused_for_a_trait_that_does_not_allow_it(allowed)
     )
     with pytest.raises(CollectError):
         approve(request, allowed, Fetch({INDUSTRY: DOC.encode()}))
+
+
+def test_publishers_are_checked_against_traits_and_general_ones_apply_everywhere(corpus):
+    # リポジトリの一覧に最初から置くのは分野を問わない発行元だけで、分野の業界団体は手で書かない。
+    shipped = corpus_module.load_catalog(Path(__file__).resolve().parents[1] / "corpus")
+    assert shipped.publishers and all(not p.applies_to for p in shipped.publishers)
+    assert shipped.publishers_for("finance") == shipped.publishers_for(None)
+
+    raw = json.loads((corpus / "catalog.json").read_text(encoding="utf-8"))
+
+    bad = {**raw, "publishers": [{"host": "x.example.org", "name": "架空", "applies_to": ["no_such_trait"]}]}
+    with pytest.raises(ValueError, match="applies_to"):
+        corpus_module.Catalog.model_validate(bad)
+    twice = {**raw, "publishers": [{"host": "go.jp", "name": "a"}, {"host": "go.jp", "name": "b"}]}
+    with pytest.raises(ValueError, match="重複"):
+        corpus_module.Catalog.model_validate(twice)
+    for host in ("https://go.jp", "GO.JP", "localhost", "127.0.0.1", "xn--example.jp"):
+        with pytest.raises(ValueError):
+            corpus_module.Publisher(host=host, name="a")

@@ -88,16 +88,32 @@ class Signals(BaseModel):
 class Publisher(BaseModel):
     """文書を集めてよい発行元。host はそのホストか下位のホスト（例：go.jp なら www.mhlw.go.jp）に当てる。
 
+    分野ごとの業界団体を一覧に手で書くことはしない（2026-12-11 本人の方針）。最初から置くのは分野を問わない
+    発行元（政府機関・標準化団体など）だけで、分野の発行元は洗い出し（設計 https://claude.ai/artifact/YDHbH4dNjZETCNhSXQ4QUp ）
+    で見つけ、人が了承したものを足す。
+
     fetch が manual の発行元（有償・会員向け・利用規約への同意が要る文書など）は、サーバーが取得しない。
     候補として挙げ、人が入手したファイルを取り込む（`domaid-ai ingest <文書ID> --file`）。
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    host: str
+    host: str = Field(pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
     name: str
+    # 官公庁（government）・業界団体（industry）・標準化団体（standards）・学会（academic）・その他（other）。
+    kind: Literal["government", "industry", "standards", "academic", "other"] = "other"
+    # この発行元を許す特徴（Catalog.traits の id）。空なら分野を問わず許す。
+    applies_to: list[str] = Field(default_factory=list)
     fetch: Literal["auto", "manual"] = "auto"
     note: str = ""
+
+    @model_validator(mode="after")
+    def _host_is_a_name(self) -> Publisher:
+        # IP アドレスと punycode のホストは、似た名前の取り違えや内側への取得を防ぐため許さない。
+        labels = self.host.split(".")
+        if labels[-1].isdigit() or any(label.startswith("xn--") for label in labels):
+            raise ValueError(f"発行元のホストに IP アドレスや punycode は使えません: {self.host}")
+        return self
 
     def matches(self, host: str) -> bool:
         host = host.lower().rstrip(".")
@@ -112,18 +128,6 @@ class Trait(BaseModel):
     id: str
     label: str
     signals: Signals
-    # この特徴の文書を集めるときに、分野を問わない発行元（Collect.publishers）に加えて許す発行元。
-    # 金融なら FISC・日本銀行・全銀協のように、政府機関ではない業界団体や基準の策定団体を置く。
-    publishers: list[Publisher] = Field(default_factory=list)
-
-
-class Collect(BaseModel):
-    """文書の収集の設定。どの特徴の文書を集めるときにも許す発行元（政府機関・標準化団体など）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    publishers: list[Publisher] = Field(default_factory=list)
-    note: str = ""
 
 
 class Catalog(BaseModel):
@@ -141,7 +145,8 @@ class Catalog(BaseModel):
     # 推定する特徴。分野の文書を選ぶ条件に使う。
     traits: list[Trait] = Field(default_factory=list)
     sources: list[Source]
-    collect: Collect = Field(default_factory=Collect)
+    # 文書の収集（/v1/sources/propose）で検索・取得を許す発行元。
+    publishers: list[Publisher] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _references_are_known(self) -> Catalog:
@@ -172,12 +177,18 @@ class Catalog(BaseModel):
         source_ids = [s.id for s in self.sources]
         if len(set(source_ids)) != len(source_ids):
             raise ValueError("sources の id が重複しています")
+        hosts = [p.host for p in self.publishers]
+        if len(set(hosts)) != len(hosts):
+            raise ValueError("publishers の host が重複しています")
+        for publisher in self.publishers:
+            unknown = [t for t in publisher.applies_to if t not in trait_ids]
+            if unknown:
+                raise ValueError(f"発行元 {publisher.host} の applies_to が traits にありません: {unknown}")
         return self
 
     def publishers_for(self, trait_id: str | None) -> list[Publisher]:
         """その特徴の文書を集めるときに許す発行元。一覧にない特徴（trait_id が None）は分野を問わない発行元だけ。"""
-        extra = next((t.publishers for t in self.traits if t.id == trait_id), []) if trait_id else []
-        return [*self.collect.publishers, *extra]
+        return [p for p in self.publishers if not p.applies_to or (trait_id and trait_id in p.applies_to)]
 
     def applicable(self, source: Source, traits: set[str]) -> bool:
         """推定した特徴で、この出典を照合の候補に入れるか。"""

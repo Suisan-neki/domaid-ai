@@ -30,7 +30,7 @@
 | NIST Cybersecurity Framework (CSF) 2.0 | NIST | 取り込めた（2026-11-06） |
 | OWASP Top 10:2025（日本語訳） | OWASP Foundation（CC BY-SA 4.0） | 取り込めた（2026-11-06）。タグがないためコミットを固定 |
 
-収集で足した文書は、一覧で `origin: "collected"`、分野 `collected`（表示名「収集した文書（人が了承）」）になり、了承した人と日時を `collected` に記録する。収集でモデルに検索させ、サーバーが取得する発行元は、どの特徴でも許す `collect.publishers`（初期値は `go.jp`・`nist.gov`・`owasp.org`・`europa.eu`）と、特徴ごとの `traits[].publishers` に限る。金融（`finance`）には FISC・日本銀行・全国銀行協会を、決済（`payment`）には PCI SSC・日本クレジット協会を置いた。有償・会員向け・利用規約への同意が要る発行元（FISC・PCI SSC。どちらも未確認の見込み）は `fetch: "manual"` とし、サーバーは取得しない。候補として挙げ、了承すると一覧に足すだけにして、人が入手したファイルを `domaid-ai ingest <文書ID> --file` で取り込む。範囲は人が書き足す。了承すると `corpus/catalog.json` を書き換えるので、残す場合は変更をコミットする。
+収集で足した文書は、一覧で `origin: "collected"`、分野 `collected`（表示名「収集した文書（人が了承）」）になり、了承した人と日時を `collected` に記録する。収集でモデルに検索させ、サーバーが取得する発行元は、一覧の `publishers` に限る。`applies_to` が空の発行元はどの特徴でも許し、特徴の id を書いた発行元はその特徴だけで許す。最初から置くのは分野を問わない発行元（`go.jp`・`nist.gov`・`europa.eu`・`owasp.org`・`jpcert.or.jp`）だけで、業界団体などの分野の発行元は、洗い出して人が了承したものを足す（洗い出しは未実装）。有償・会員向け・利用規約への同意が要る発行元は `fetch: "manual"` とし、サーバーは取得しない。候補として挙げ、了承すると一覧に足すだけにして、人が入手したファイルを `domaid-ai ingest <文書ID> --file` で取り込む。範囲は人が書き足す。了承すると `corpus/catalog.json` を書き換えるので、残す場合は変更をコミットする。
 
 取り込んだ本文は `corpus/data/` に保存し、リポジトリには入れない。有料の規格（ISO・IEC・JIS。Pマークの JIS Q 15001 を含む）の本文は扱わない。
 

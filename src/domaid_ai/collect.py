@@ -1,7 +1,7 @@
 """分野の文書の収集（設計 https://claude.ai/artifact/BG8KDfTMV2FmY8H9VvsFe8 の段階4）。
 
 1. 候補を挙げる（propose）：一覧に文書がない特徴について、モデルにWeb検索でガイドライン・基準の候補を挙げさせる。
-   検索先は、分野を問わない発行元（collect.publishers）と、その特徴の発行元（traits[].publishers）に限る。
+   検索先は、一覧の publishers のうち、分野を問わない発行元（applies_to が空）と、その特徴に許した発行元に限る。
 2. サーバーが確かめる（verify）：URLのホストがその特徴に許した発行元か、実際に取得でき、PDF・Markdown・テキストか、
    本文の冒頭（またはPDFの文書情報）に挙げた題名の語があるかを、サーバー自身が取得して確かめる。
    モデルの検索のフィルタには任せない。自動で取得しない発行元（fetch: manual）と、取得を拒まれた文書は manual とし、
@@ -170,9 +170,7 @@ def propose(request: ProposeRequest, catalog: Catalog, model: Model, fetch: Fetc
     wanted, skipped = targets(request, catalog)
     hosts = sorted({p["host"] for t in wanted for p in t["publishers"]})
     if wanted and not hosts:
-        raise CollectError(
-            "許す発行元（collect.publishers・traits[].publishers）がないため、文書を探せません"
-        )
+        raise CollectError("許す発行元（一覧の publishers）がないため、文書を探せません")
     base = {"status": "candidate", "limits": LIMITS, "skipped": skipped, "allowed_hosts": hosts}
     if not wanted:
         # 探す対象がなければモデルを呼ばない（費用をかけない）。
