@@ -16,11 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
-import os
 import re
-import tempfile
-import threading
 import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict
@@ -32,14 +28,13 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import corpus as corpus_module
-from .corpus import Catalog, Document, Publisher, Source
+from .corpus import Catalog, Document, Publisher, Signals, Source, Trait
 from .llm import Model, WebSearch, strict_object
+from .store import COLLECTED_DOMAIN, COLLECTED_GROUP, Store, store_of
 
 MAX_CANDIDATES = 5
 MAX_SEARCHES = 6
 TITLE_PAGES = 3
-COLLECTED_DOMAIN = "collected"
-COLLECTED_GROUP = "collected"
 TRAIT_ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 LIMITS = (
     "候補はモデルがWeb検索で挙げたもので、照合の根拠ではない。サーバーが確かめたのは、ホストが許可の一覧にあること、"
@@ -327,119 +322,123 @@ def title_found(title: str, head: str) -> bool:
 
 # ---- 了承と取り込み ----
 
-_LOCK = threading.Lock()
 
-
-def approve(request: ApproveRequest, corpus: Path, fetch: Fetch) -> dict[str, Any]:
+def approve(request: ApproveRequest, target: Store | Path, fetch: Fetch) -> dict[str, Any]:
     """人が了承した候補を、一覧に collected として足す。同じURLがあれば足さずに、その出典を返す。
 
     自動で取得する文書は、取得し直して確かめ、その本文を取り込む（status: added）。自動で取得しない発行元の文書と、
     manual を指定した文書は、一覧に足すだけで取り込まない（status: awaiting_file）。人が入手したファイルを
     `domaid-ai ingest <文書ID> --file <パス>` で取り込むまで、照合には使われない。
+
+    同じURLの二重登録は、保存先が足すときに防ぐ（PostgreSQL では一意の制約と鍵で、複数のサーバーの間でも防ぐ）。
     """
-    with _LOCK:
-        catalog = corpus_module.load_catalog(corpus)
-        existing = _existing(catalog, request.url)
-        if existing:
-            source, document = existing
-            record = corpus_module.records(corpus).get(document.id)
-            if record is None and document.url:
-                # 一覧に足したが取り込みに失敗していた。やり直す。
-                record = corpus_module.ingest(corpus, document.id)
-            return {
-                "status": "already_listed" if record else "awaiting_file",
-                "source_id": source.id,
-                "document_id": document.id,
-                "ingested": asdict(record) if record else None,
-                **({} if record else {"ingest_command": _command(document.id)}),
-            }
-        traits = list(dict.fromkeys(request.traits))
-        known = {t.id for t in catalog.traits}
-        unknown = [t for t in traits if t not in known]
-        if unknown:
-            raise CollectError(f"一覧にない特徴です: {unknown}")
-        if request.new_trait and request.new_trait.id in known:
-            raise CollectError(f"new_trait の id は一覧に既にあります: {request.new_trait.id}")
-        if not traits and not request.new_trait:
-            raise CollectError("traits か new_trait を指定してください（文書を照合に使う条件）")
-        # 発行元は、条件にするどれかの特徴で許したものに限る（新しい特徴は分野を問わない発行元だけ）。
-        publisher, problems = None, []
-        for trait_id in traits or [None]:
-            publisher, problems = publisher_of(request.url, catalog, trait_id)
-            if publisher:
-                break
-        if publisher is None:
-            raise CollectError("；".join(problems))
-        if request.new_trait:
-            traits.append(request.new_trait.id)
-        manual = request.manual or publisher.fetch == "manual"
-        data = None
-        if not manual:
-            # 了承の時点で取得し直して確かめる。提案のときから中身が変わっていても、取り込むのは確かめた本文である。
-            data = fetch(request.url)
-            pages = corpus_module.pages_of(request.url, data)
-            if title_location(request.title, data, pages) is None:
-                raise CollectError("本文の冒頭にもPDFの文書情報にも題名の語が見つかりません")
-        key = hashlib.sha256(request.url.encode()).hexdigest()[:12]
-        source_id = f"collected-{key}"
-        document_id = f"{source_id}-main"
-        now = datetime.now(UTC)
-        source = Source(
-            id=source_id,
-            title=request.title,
-            publisher=request.publisher,
-            kind="collected",
-            domain=COLLECTED_DOMAIN,
-            group=COLLECTED_GROUP,
-            applies_when=traits,
-            page_url=request.page_url or (request.url if manual else None),
-            license_note=MANUAL_LICENSE if manual else AUTO_LICENSE,
-            documents=[
-                Document(
-                    id=document_id,
-                    listed_title=request.title,
-                    url=None if manual else request.url,
-                    checked_on=now.date().isoformat(),
-                    version=None,
-                    fetch_note=f"人が入手したファイルを取り込む（{publisher.name}）" if manual else None,
-                )
-            ],
-            origin="collected",
-            collected={
-                "url": request.url,
-                "fetch": "manual" if manual else "auto",
-                "approved_by": request.approved_by,
-                "approved_at": now.isoformat(timespec="seconds"),
-                "proposal": request.proposal,
-            },
-        )
-        raw = json.loads((corpus / "catalog.json").read_text(encoding="utf-8"))
-        raw.setdefault("domains", {}).setdefault(COLLECTED_DOMAIN, "収集した文書（人が了承）")
-        if not any(g.get("id") == COLLECTED_GROUP for g in raw.setdefault("groups", [])):
-            raw["groups"].append({"id": COLLECTED_GROUP, "label": "収集した文書（人が了承）"})
-        if request.new_trait:
-            raw.setdefault("traits", []).append(
-                {**request.new_trait.model_dump(), "signals": {"packages": [], "paths": [], "words": []}}
+    store = store_of(target)
+    catalog = store.catalog()
+    existing = _existing(catalog, request.url)
+    if existing:
+        return _already(store, *existing)
+    traits = list(dict.fromkeys(request.traits))
+    known = {t.id for t in catalog.traits}
+    unknown = [t for t in traits if t not in known]
+    if unknown:
+        raise CollectError(f"一覧にない特徴です: {unknown}")
+    if request.new_trait and request.new_trait.id in known:
+        raise CollectError(f"new_trait の id は一覧に既にあります: {request.new_trait.id}")
+    if not traits and not request.new_trait:
+        raise CollectError("traits か new_trait を指定してください（文書を照合に使う条件）")
+    # 発行元は、条件にするどれかの特徴で許したものに限る（新しい特徴は分野を問わない発行元だけ）。
+    publisher, problems = None, []
+    for trait_id in traits or [None]:
+        publisher, problems = publisher_of(request.url, catalog, trait_id)
+        if publisher:
+            break
+    if publisher is None:
+        raise CollectError("；".join(problems))
+    if request.new_trait:
+        traits.append(request.new_trait.id)
+    manual = request.manual or publisher.fetch == "manual"
+    data = None
+    if not manual:
+        # 了承の時点で取得し直して確かめる。提案のときから中身が変わっていても、取り込むのは確かめた本文である。
+        data = fetch(request.url)
+        pages = corpus_module.pages_of(request.url, data)
+        if title_location(request.title, data, pages) is None:
+            raise CollectError("本文の冒頭にもPDFの文書情報にも題名の語が見つかりません")
+    key = hashlib.sha256(request.url.encode()).hexdigest()[:12]
+    source_id = f"collected-{key}"
+    document_id = f"{source_id}-main"
+    now = datetime.now(UTC)
+    source = Source(
+        id=source_id,
+        title=request.title,
+        publisher=request.publisher,
+        kind="collected",
+        domain=COLLECTED_DOMAIN,
+        group=COLLECTED_GROUP,
+        applies_when=traits,
+        page_url=request.page_url or (request.url if manual else None),
+        license_note=MANUAL_LICENSE if manual else AUTO_LICENSE,
+        documents=[
+            Document(
+                id=document_id,
+                listed_title=request.title,
+                url=None if manual else request.url,
+                checked_on=now.date().isoformat(),
+                version=None,
+                fetch_note=f"人が入手したファイルを取り込む（{publisher.name}）" if manual else None,
             )
-        raw["sources"].append(source.model_dump(exclude_none=False))
-        # 書く前に一覧として読めることを確かめる（読めない一覧を書くと、以後すべての要求が失敗する）。
-        Catalog.model_validate(raw)
-        _write_atomically(corpus / "catalog.json", json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
-        if manual:
-            return {
-                "status": "awaiting_file",
-                "source_id": source_id,
-                "document_id": document_id,
-                "ingested": None,
-                "ingest_command": _command(document_id),
-            }
-        record = corpus_module.ingest(corpus, document_id, fetched=data)
+        ],
+        origin="collected",
+        collected={
+            "url": request.url,
+            "fetch": "manual" if manual else "auto",
+            "approved_by": request.approved_by,
+            "approved_at": now.isoformat(timespec="seconds"),
+            "proposal": request.proposal,
+        },
+    )
+    new_trait = (
+        Trait(**request.new_trait.model_dump(), signals=Signals()) if request.new_trait is not None else None
+    )
+    try:
+        raced = store.add_collected(source, new_trait)
+    except ValueError as error:
+        # 足したあとの一覧が読めない（同じ特徴の id を別の了承が先に足したなど）。
+        raise CollectError(f"一覧に足せません: {error}"[:500]) from error
+    if raced is not None:
+        # 確かめている間に、同じURLを別の了承が先に足した。
+        return _already(store, raced, raced.documents[0])
+    if manual:
         return {
-            "status": "added",
+            "status": "awaiting_file",
             "source_id": source_id,
             "document_id": document_id,
-            "ingested": asdict(record),
+            "ingested": None,
+            "ingest_command": _command(document_id),
         }
+    record = corpus_module.ingest(store, document_id, fetched=data)
+    return {
+        "status": "added",
+        "source_id": source_id,
+        "document_id": document_id,
+        "ingested": asdict(record),
+    }
+
+
+def _already(store: Store, source: Source, document: Document) -> dict[str, Any]:
+    record = store.snapshots().get(document.id)
+    if record is not None:
+        record = record.record
+    elif document.url:
+        # 一覧に足したが取り込みに失敗していた。やり直す。
+        record = corpus_module.ingest(store, document.id)
+    return {
+        "status": "already_listed" if record else "awaiting_file",
+        "source_id": source.id,
+        "document_id": document.id,
+        "ingested": asdict(record) if record else None,
+        **({} if record else {"ingest_command": _command(document.id)}),
+    }
 
 
 AUTO_LICENSE = "収集した公開文書。利用条件は公開元のサイトの利用規約による（人が確認する）。"
@@ -459,18 +458,6 @@ def _existing(catalog: Catalog, url: str) -> tuple[Source, Document] | None:
             if document.url == url or (source.collected and source.collected.get("url") == url):
                 return source, document
     return None
-
-
-def _write_atomically(path: Path, text: str) -> None:
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
-    ) as f:
-        f.write(text)
-        temporary = Path(f.name)
-    try:
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def _items(answer: dict, key: str) -> list[dict]:

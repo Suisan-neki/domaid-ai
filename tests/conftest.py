@@ -66,3 +66,28 @@ def corpus(tmp_path: Path) -> Path:
     source.write_text(SYNTHETIC, encoding="utf-8")
     corpus_module.ingest(tmp_path, "synthetic-main", source)
     return tmp_path
+
+
+@pytest.fixture
+def allowed(corpus):
+    path = corpus / "catalog.json"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["publishers"] = [
+        {"host": "go.jp", "name": "架空の政府機関", "kind": "government"},
+        # 分野の発行元は、洗い出しで見つけて人が了承したものを足す（ここではその状態を作る）。
+        {
+            "host": "card.example.org",
+            "name": "架空のカード業界団体",
+            "kind": "industry",
+            "applies_to": ["payment"],
+        },
+        {
+            "host": "paid.example.org",
+            "name": "架空の有償基準",
+            "applies_to": ["payment"],
+            "fetch": "manual",
+            "note": "会員向け",
+        },
+    ]
+    path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    return corpus

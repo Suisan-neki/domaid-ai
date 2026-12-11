@@ -12,6 +12,7 @@ dependencies = [
     "pypdf[crypto]>=6.21",
     "httpx>=0.28",
     "anthropic>=2.19.0",
+    "psycopg[binary]>=3.2",
 ]
 
 [project.scripts]

@@ -339,13 +339,24 @@ def git_markdown(location: GitLocation) -> list[tuple[str, str]]:
 
 
 def ingest(
-    corpus: Path, document_id: str, file: Path | None = None, fetched: bytes | None = None
+    target: Any, document_id: str, file: Path | None = None, fetched: bytes | None = None
 ) -> IngestRecord:
-    """文書を取り込み、`corpus/data/<文書ID>/` に記録と断片を保存する。
+    """文書を取り込み、保存先（target：Store か、一覧のディレクトリ）に取得記録と断片を保存する。
 
     fetched は、直前に document.url から取得した本文（収集の了承で、確かめた本文をそのまま取り込むため）。
     """
-    catalog = load_catalog(corpus)
+    from .store import store_of
+
+    store = store_of(target)
+    record, chunks = prepare(store.catalog(), document_id, file, fetched)
+    store.save_snapshot(record, chunks)
+    return record
+
+
+def prepare(
+    catalog: Catalog, document_id: str, file: Path | None = None, fetched: bytes | None = None
+) -> tuple[IngestRecord, list[Chunk]]:
+    """文書を取得して断片に分け、取得記録を作る（保存はしない）。"""
     source, document = catalog.find(document_id)
     pages: list[tuple[str, str]]
     if fetched is not None and document.url:
@@ -384,9 +395,15 @@ def ingest(
         chunks=len(chunks),
         first_lines=" ".join(first.split())[:300],
     )
-    # 取得記録と断片を一つのファイルにまとめ、一時ファイルから置き換える。読む側は、取得記録と断片が
-    # 別の版になった状態を見ない。ここまでで失敗した場合は、以前の有効な版がそのまま残る。
-    out = corpus / "data" / document.id
+    return record, chunks
+
+
+def write_snapshot(corpus: Path, record: IngestRecord, chunks: list[Chunk]) -> None:
+    """取得記録と断片を一つのファイルにまとめ、一時ファイルから置き換える（ファイルに保存するとき）。
+
+    読む側は、取得記録と断片が別の版になった状態を見ない。ここまでで失敗した場合は、以前の有効な版がそのまま残る。
+    """
+    out = corpus / "data" / record.document_id
     out.mkdir(parents=True, exist_ok=True)
     # 一時ファイルは取り込みごとに別の名前にする（同じプロセスで並行して取り込んでも混ざらない）。
     with tempfile.NamedTemporaryFile(
@@ -401,7 +418,6 @@ def ingest(
         os.replace(temporary, out / SNAPSHOT)
     finally:
         temporary.unlink(missing_ok=True)
-    return record
 
 
 def pages_of(name: str, data: bytes) -> list[tuple[str, str]]:
@@ -425,8 +441,15 @@ class Snapshot:
     chunks: tuple[Chunk, ...]
 
 
-def load_snapshots(corpus: Path) -> dict[str, Snapshot]:
-    """取り込み済みの文書を、文書ごとに一度の読み込みで取得記録と断片を一緒に読む。"""
+def load_snapshots(target: Any) -> dict[str, Snapshot]:
+    """取り込み済みの文書を、文書ごとに取得記録と断片を一緒に読む（target は Store か一覧のディレクトリ）。"""
+    from .store import store_of
+
+    return store_of(target).snapshots()
+
+
+def read_snapshot_files(corpus: Path) -> dict[str, Snapshot]:
+    """ファイルに保存した取得記録と断片を、文書ごとに一度の読み込みで一緒に読む。"""
     found = {}
     for path in sorted((corpus / "data").glob(f"*/{SNAPSHOT}")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -438,8 +461,10 @@ def load_snapshots(corpus: Path) -> dict[str, Snapshot]:
     return found
 
 
-def records(corpus: Path) -> dict[str, IngestRecord]:
-    return {k: s.record for k, s in load_snapshots(corpus).items()}
+def records(target: Any) -> dict[str, IngestRecord]:
+    from .store import store_of
+
+    return {k: s.record for k, s in store_of(target).snapshots().items()}
 
 
 def chunks_of(snapshots: dict[str, Snapshot], source_ids: list[str] | None = None) -> list[Chunk]:
@@ -448,5 +473,5 @@ def chunks_of(snapshots: dict[str, Snapshot], source_ids: list[str] | None = Non
     ]
 
 
-def load_chunks(corpus: Path, source_ids: list[str] | None = None) -> list[Chunk]:
-    return chunks_of(load_snapshots(corpus), source_ids)
+def load_chunks(target: Any, source_ids: list[str] | None = None) -> list[Chunk]:
+    return chunks_of(load_snapshots(target), source_ids)

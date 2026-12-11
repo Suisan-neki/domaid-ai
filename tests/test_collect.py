@@ -23,31 +23,6 @@ GOOD = "https://www.example.go.jp/docs/card.md"
 DOC = "# 架空の決済セキュリティ手引き（試験用）\n\nカード番号は保存しない。\n\n決済の画面は TLS で送る。\n"
 
 
-@pytest.fixture
-def allowed(corpus):
-    path = corpus / "catalog.json"
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    raw["publishers"] = [
-        {"host": "go.jp", "name": "架空の政府機関", "kind": "government"},
-        # 分野の発行元は、洗い出しで見つけて人が了承したものを足す（ここではその状態を作る）。
-        {
-            "host": "card.example.org",
-            "name": "架空のカード業界団体",
-            "kind": "industry",
-            "applies_to": ["payment"],
-        },
-        {
-            "host": "paid.example.org",
-            "name": "架空の有償基準",
-            "applies_to": ["payment"],
-            "fetch": "manual",
-            "note": "会員向け",
-        },
-    ]
-    path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-    return corpus
-
-
 class Fetch:
     def __init__(self, pages=None):
         self.pages = pages or {GOOD: DOC.encode()}

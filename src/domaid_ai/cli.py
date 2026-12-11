@@ -10,7 +10,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import corpus as corpus_module
-from .config import ConfigError, ModelConfig, corpus_dir, reject_old_names
+from .config import ConfigError, ModelConfig, corpus_dir, database_url, reject_old_names
+from .store import open_store
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,11 +33,16 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as error:
         print(error, file=sys.stderr)
         return 2
-    corpus = corpus_dir()
+    try:
+        store = open_store(corpus_dir(), database_url())
+    except Exception as error:  # データベースに接続できない・変更を適用できない
+        print(f"保存先を開けません: {type(error).__name__}: {error}"[:500], file=sys.stderr)
+        return 2
 
     if args.command == "sources":
-        catalog = corpus_module.load_catalog(corpus)
-        records = corpus_module.records(corpus)
+        catalog = store.catalog()
+        records = corpus_module.records(store)
+        print(f"保存先: {store.name}")
         for source in catalog.sources:
             print(f"{source.id}  {source.title}（{source.publisher}、分野：{catalog.domain_label(source)}）")
             for d in source.documents:
@@ -49,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "ingest":
-        catalog = corpus_module.load_catalog(corpus)
+        catalog = store.catalog()
         if args.all:
             documents = [d for s in catalog.sources for d in s.documents]
             # 取得先のない文書（人が入手したファイルで取り込む文書）は --all では取り込めないので、案内だけ出す。
@@ -69,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 if args.file is not None:
                     _warn_if_title_missing(catalog, document_id, args.file)
-                record = corpus_module.ingest(corpus, document_id, args.file)
+                record = corpus_module.ingest(store, document_id, args.file)
                 print(json.dumps(asdict(record), ensure_ascii=False))
             except Exception as error:  # 取得できない文書は理由を出して続ける
                 failed += 1
@@ -95,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             else "運営者が DOMAID_AI_PROVIDER・DOMAID_AI_MODEL と認証（ANTHROPIC_API_KEY・OPENAI_API_KEY、または DOMAID_AI_AUTH=proxy）を設定する必要があります。"
         )
         try:
-            app = create_app(token=token, corpus=corpus, model=model, model_note=note)
+            app = create_app(token=token, corpus=store, model=model, model_note=note)
         except ValueError as error:
             print(f"DOMAID_AI_TOKEN: {error}", file=sys.stderr)
             return 2

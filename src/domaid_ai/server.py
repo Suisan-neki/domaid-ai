@@ -22,6 +22,7 @@ from .investigate import InvestigateError, InvestigateRequest, investigate
 from .llm import Model, ModelError
 from .profile import ProfileRequest, profile
 from .scan import ScanError, ScanRequest, scan, unknown_traits
+from .store import Store, store_of
 
 MAX_BODY = 1024 * 1024
 
@@ -71,7 +72,7 @@ class BodyLimit:
 def create_app(
     *,
     token: str,
-    corpus: Path,
+    corpus: Store | Path | None,
     model: Model | None,
     model_note: str = "",
     fetch: Callable[[str], bytes] = corpus_module.fetch_url,
@@ -79,6 +80,8 @@ def create_app(
     if len(token) < 16:
         raise ValueError("共有トークンは16文字以上にしてください")
     app = FastAPI(title="domaid-ai", docs_url=None, redoc_url=None, openapi_url=None)
+    # 一覧と断片の保存先。ディレクトリを渡したときはファイル（手元で1つのプロセスから使う）。
+    store = store_of(corpus) if corpus is not None else None
 
     app.add_middleware(BodyLimit)
 
@@ -93,17 +96,18 @@ def create_app(
 
     @app.get("/v1/health", dependencies=[Depends(authorized)])
     def health():
-        records = corpus_module.records(corpus)
+        records = corpus_module.records(store)
         return {
             "model": model.name if model else None,
             "model_status": "configured" if model else "not_configured",
+            "storage": store.name,
             "ingested_documents": sorted(records),
         }
 
     @app.get("/v1/sources", dependencies=[Depends(authorized)])
     def sources():
-        catalog = corpus_module.load_catalog(corpus)
-        records = corpus_module.records(corpus)
+        catalog = store.catalog()
+        records = corpus_module.records(store)
         return {
             "note": catalog.note,
             "domains": catalog.domains,
@@ -123,12 +127,12 @@ def create_app(
     @app.post("/v1/profile", dependencies=[Depends(authorized)])
     def profile_endpoint(body: ProfileRequest):
         # モデルが未設定・失敗のときも、決定的な手がかりだけで答える（use_model を指定したときだけモデルを呼ぶ）。
-        return profile(body, corpus_module.load_catalog(corpus), model)
+        return profile(body, store.catalog(), model)
 
     @app.post("/v1/sources/propose", dependencies=[Depends(authorized)])
     def propose_endpoint(body: ProposeRequest, model: Model = Depends(require_model)):
         try:
-            return propose(body, corpus_module.load_catalog(corpus), model, fetch)
+            return propose(body, store.catalog(), model, fetch)
         except CollectError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except ModelError as error:
@@ -138,7 +142,7 @@ def create_app(
     def approve_endpoint(body: ApproveRequest):
         # 人が了承した候補を一覧に足して取り込む。モデルは呼ばない。
         try:
-            return approve(body, corpus, fetch)
+            return approve(body, store, fetch)
         except CollectError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except (OSError, ValueError) as error:
@@ -148,21 +152,21 @@ def create_app(
 
     @app.post("/v1/scan", dependencies=[Depends(authorized)])
     def scan_endpoint(body: ScanRequest, model: Model = Depends(require_model)):
-        catalog = corpus_module.load_catalog(corpus)
+        catalog = store.catalog()
         unknown = unknown_traits(body, catalog)
         if unknown:
             # 知らない特徴を黙って捨てると、渡したつもりの特徴で選んでいない結果が返る。
             raise HTTPException(status_code=422, detail=f"一覧にない特徴です: {unknown}")
         try:
             # 断片と取得記録を一度に読んだ同じスナップショットから取る（取り込みと重なっても混ざらない）。
-            return scan(body, corpus_module.load_snapshots(corpus), catalog, model)
+            return scan(body, store.snapshots(), catalog, model)
         except (ScanError, ModelError) as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.post("/v1/ask", dependencies=[Depends(authorized)])
     def ask_endpoint(body: AskRequest, model: Model = Depends(require_model)):
         try:
-            return ask(body, corpus_module.load_snapshots(corpus), corpus_module.load_catalog(corpus), model)
+            return ask(body, store.snapshots(), store.catalog(), model)
         except (FlowError, ModelError) as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
