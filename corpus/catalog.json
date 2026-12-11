@@ -114,7 +114,64 @@
           "payment",
           "credit card"
         ]
-      }
+      },
+      "publishers": [
+        {
+          "host": "pcisecuritystandards.org",
+          "name": "PCI Security Standards Council",
+          "fetch": "manual",
+          "note": "文書の入手に利用規約への同意が要る可能性が高い（2026-12-11 時点で未確認）"
+        },
+        {
+          "host": "j-credit.or.jp",
+          "name": "日本クレジット協会（クレジット取引セキュリティ対策協議会の事務局）",
+          "fetch": "auto",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "finance",
+      "label": "金融機関の業務や、預金・送金・融資の情報を扱う",
+      "signals": {
+        "packages": [],
+        "paths": [
+          "banking",
+          "remittance"
+        ],
+        "words": [
+          "銀行",
+          "金融機関",
+          "預金",
+          "送金",
+          "振込",
+          "融資",
+          "証券",
+          "信用金庫",
+          "banking",
+          "remittance"
+        ]
+      },
+      "publishers": [
+        {
+          "host": "fisc.or.jp",
+          "name": "金融情報システムセンター（FISC）",
+          "fetch": "manual",
+          "note": "安全対策基準などは会員向け・有償の頒布である可能性が高い（2026-12-11 時点で未確認）"
+        },
+        {
+          "host": "boj.or.jp",
+          "name": "日本銀行",
+          "fetch": "auto",
+          "note": ""
+        },
+        {
+          "host": "zenginkyo.or.jp",
+          "name": "全国銀行協会",
+          "fetch": "auto",
+          "note": ""
+        }
+      ]
     }
   ],
   "sources": [
@@ -418,12 +475,32 @@
     }
   ],
   "collect": {
-    "note": "文書の収集（/v1/sources/propose）でモデルに検索させ、サーバーが取得して確かめるホスト。そのホストか下位のホストを許す。2026-12-10 の初期値は、設計案で勧めた政府機関と標準化団体の公開文書に限る（本人が範囲を決めるまでの仮の値）。業界団体などを足すときは人がここに書き足す。",
-    "allowed_hosts": [
-      "go.jp",
-      "nist.gov",
-      "owasp.org",
-      "europa.eu"
+    "note": "文書の収集（/v1/sources/propose）で、どの特徴でも検索・取得を許す発行元。特徴ごとの発行元は traits[].publishers に置く。fetch: manual の発行元はサーバーが取得せず、人が入手したファイルを取り込む。2026-12-10 の初期値で、範囲は人が書き足す。",
+    "publishers": [
+      {
+        "host": "go.jp",
+        "name": "日本の政府機関",
+        "fetch": "auto",
+        "note": ""
+      },
+      {
+        "host": "nist.gov",
+        "name": "NIST",
+        "fetch": "auto",
+        "note": ""
+      },
+      {
+        "host": "owasp.org",
+        "name": "OWASP",
+        "fetch": "auto",
+        "note": ""
+      },
+      {
+        "host": "europa.eu",
+        "name": "EUの機関",
+        "fetch": "auto",
+        "note": ""
+      }
     ]
   }
 }

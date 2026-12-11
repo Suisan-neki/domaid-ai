@@ -85,6 +85,25 @@ class Signals(BaseModel):
     words: list[str] = Field(default_factory=list)
 
 
+class Publisher(BaseModel):
+    """文書を集めてよい発行元。host はそのホストか下位のホスト（例：go.jp なら www.mhlw.go.jp）に当てる。
+
+    fetch が manual の発行元（有償・会員向け・利用規約への同意が要る文書など）は、サーバーが取得しない。
+    候補として挙げ、人が入手したファイルを取り込む（`domaid-ai ingest <文書ID> --file`）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str
+    name: str
+    fetch: Literal["auto", "manual"] = "auto"
+    note: str = ""
+
+    def matches(self, host: str) -> bool:
+        host = host.lower().rstrip(".")
+        return host == self.host or host.endswith(f".{self.host}")
+
+
 class Trait(BaseModel):
     """リポジトリの特徴（扱うデータ、使う場所など）。文書を選ぶ条件（Source.applies_when）に使う。"""
 
@@ -93,20 +112,18 @@ class Trait(BaseModel):
     id: str
     label: str
     signals: Signals
+    # この特徴の文書を集めるときに、分野を問わない発行元（Collect.publishers）に加えて許す発行元。
+    # 金融なら FISC・日本銀行・全銀協のように、政府機関ではない業界団体や基準の策定団体を置く。
+    publishers: list[Publisher] = Field(default_factory=list)
 
 
 class Collect(BaseModel):
-    """文書の収集の設定。モデルが挙げた候補のうち、ホストがこの一覧にあるものだけを取得して確かめる。"""
+    """文書の収集の設定。どの特徴の文書を集めるときにも許す発行元（政府機関・標準化団体など）。"""
 
     model_config = ConfigDict(extra="forbid")
 
-    # 許可するホスト。そのホストか、その下位のホスト（例：go.jp なら www.mhlw.go.jp）を許す。
-    allowed_hosts: list[str] = Field(default_factory=list)
+    publishers: list[Publisher] = Field(default_factory=list)
     note: str = ""
-
-    def allows(self, host: str) -> bool:
-        host = host.lower().rstrip(".")
-        return any(host == h or host.endswith(f".{h}") for h in self.allowed_hosts)
 
 
 class Catalog(BaseModel):
@@ -156,6 +173,11 @@ class Catalog(BaseModel):
         if len(set(source_ids)) != len(source_ids):
             raise ValueError("sources の id が重複しています")
         return self
+
+    def publishers_for(self, trait_id: str | None) -> list[Publisher]:
+        """その特徴の文書を集めるときに許す発行元。一覧にない特徴（trait_id が None）は分野を問わない発行元だけ。"""
+        extra = next((t.publishers for t in self.traits if t.id == trait_id), []) if trait_id else []
+        return [*self.collect.publishers, *extra]
 
     def applicable(self, source: Source, traits: set[str]) -> bool:
         """推定した特徴で、この出典を照合の候補に入れるか。"""
@@ -245,12 +267,20 @@ def pdf_pages(data: bytes) -> list[str]:
     return [page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages]
 
 
+class FetchError(OSError):
+    """取得の失敗。status は HTTP の状態コード。"""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 def fetch_url(url: str) -> bytes:
     # 環境のプロキシと証明書の設定に従う。リダイレクトは公開元の同じ文書への移動に限らないため追わない。
     with httpx.Client(timeout=120, follow_redirects=False, trust_env=True) as client:
         response = client.get(url)
     if response.status_code != 200:
-        raise OSError(f"{url} を取得できません（HTTP {response.status_code}）")
+        raise FetchError(f"{url} を取得できません（HTTP {response.status_code}）", response.status_code)
     if len(response.content) > MAX_DOCUMENT_BYTES:
         raise OSError(f"{url} が上限（{MAX_DOCUMENT_BYTES}バイト）を超えます")
     return response.content

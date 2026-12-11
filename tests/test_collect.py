@@ -26,7 +26,13 @@ DOC = "# 架空の決済セキュリティ手引き（試験用）\n\nカード�
 def allowed(corpus):
     path = corpus / "catalog.json"
     raw = json.loads(path.read_text(encoding="utf-8"))
-    raw["collect"] = {"allowed_hosts": ["go.jp"], "note": "試験"}
+    raw["collect"] = {"publishers": [{"host": "go.jp", "name": "架空の政府機関"}], "note": "試験"}
+    for trait in raw["traits"]:
+        if trait["id"] == "payment":
+            trait["publishers"] = [
+                {"host": "card.example.org", "name": "架空のカード業界団体"},
+                {"host": "paid.example.org", "name": "架空の有償基準", "fetch": "manual", "note": "会員向け"},
+            ]
     path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
     return corpus
 
@@ -74,8 +80,13 @@ def test_the_model_searches_only_allowed_hosts_and_the_server_checks_each_candid
         model,
         fetch,
     )
-    assert model.calls[0]["web_search"].allowed_domains == ("go.jp",)
-    assert model.calls[0]["payload"]["targets"] == [{"id": "payment", "label": "決済の情報を扱う"}]
+    assert model.calls[0]["web_search"].allowed_domains == ("card.example.org", "go.jp", "paid.example.org")
+    [target] = model.calls[0]["payload"]["targets"]
+    assert target["id"] == "payment" and {p["host"] for p in target["publishers"]} == {
+        "go.jp",
+        "card.example.org",
+        "paid.example.org",
+    }
     statuses = [(c["url"], c["check"]["status"]) for c in result["candidates"]]
     assert statuses == [
         (GOOD, "verified"),
@@ -186,3 +197,99 @@ def test_http_routes(allowed):
     assert any(s["origin"] == "collected" for s in sources)
     no_model = TestClient(create_app(token=TOKEN, corpus=allowed, model=None, fetch=Fetch()))
     assert no_model.post("/v1/sources/propose", headers=h, json={"traits": ["payment"]}).status_code == 503
+
+
+INDUSTRY = "https://www.card.example.org/guide.md"
+PAID = "https://paid.example.org/standard"
+
+
+def test_industry_publishers_are_allowed_only_for_their_trait_and_manual_ones_are_not_fetched(allowed):
+    blocked = "https://www.card.example.org/members.pdf"
+    model = FakeModel(
+        {
+            "candidates": [
+                candidate(url=INDUSTRY),
+                candidate(url=PAID, title="架空の有償基準"),
+                candidate(url=blocked, title="会員向け"),
+            ],
+            "not_found": [],
+        }
+    )
+
+    def fetch(url):
+        fetch.urls.append(url)
+        if url == blocked:
+            raise corpus_module.FetchError(f"{url} を取得できません（HTTP 403）", 403)
+        return DOC.encode()
+
+    fetch.urls = []
+    result = propose(ProposeRequest(traits=["payment"]), corpus_module.load_catalog(allowed), model, fetch)
+    checks = {c["url"]: c["check"] for c in result["candidates"]}
+    assert (
+        checks[INDUSTRY]["status"] == "verified" and checks[INDUSTRY]["publisher"] == "架空のカード業界団体"
+    )
+    assert checks[PAID]["status"] == "manual" and "会員向け" in checks[PAID]["reasons"][0]
+    assert checks[blocked]["status"] == "manual"
+    assert PAID not in fetch.urls
+
+    # 一覧にない特徴（features）では、業界団体の発行元は許さない。
+    model = FakeModel({"candidates": [candidate(url=INDUSTRY, target="feature:1")], "not_found": []})
+    result = propose(
+        ProposeRequest(features=[{"label": "子どもの情報"}]),
+        corpus_module.load_catalog(allowed),
+        model,
+        fetch,
+    )
+    assert result["candidates"][0]["check"]["status"] == "rejected"
+
+
+def test_a_manual_document_is_listed_without_fetching_and_ingested_from_the_operators_file(allowed, tmp_path):
+    from domaid_ai.cli import main
+
+    request = ApproveRequest(
+        url=PAID, title="架空の有償基準", publisher="架空の団体", traits=["payment"], approved_by="試験者"
+    )
+    fetch = Fetch()
+    result = approve(request, allowed, fetch)
+    assert result["status"] == "awaiting_file" and fetch.urls == []
+    assert result["ingest_command"].startswith(f"domaid-ai ingest {result['document_id']} --file")
+    source = next(s for s in corpus_module.load_catalog(allowed).sources if s.id == result["source_id"])
+    assert source.documents[0].url is None and source.collected["fetch"] == "manual"
+    assert approve(request, allowed, fetch)["status"] == "awaiting_file"
+
+    file = tmp_path / "standard.md"
+    file.write_text("# 架空の有償基準\n\n決済の記録を残す。\n", encoding="utf-8")
+    import os
+
+    os.environ["DOMAID_AI_CORPUS"] = str(allowed)
+    try:
+        assert main(["ingest", result["document_id"], "--file", str(file)]) == 0
+    finally:
+        del os.environ["DOMAID_AI_CORPUS"]
+    assert result["document_id"] in corpus_module.records(allowed)
+    assert approve(request, allowed, fetch)["status"] == "already_listed"
+
+
+def test_a_blocked_document_can_be_approved_as_manual(allowed):
+    request = ApproveRequest(
+        url=INDUSTRY,
+        title="架空の決済セキュリティ手引き",
+        publisher="架空の団体",
+        traits=["payment"],
+        approved_by="試験者",
+        manual=True,
+    )
+    fetch = Fetch()
+    assert approve(request, allowed, fetch)["status"] == "awaiting_file" and fetch.urls == []
+
+
+def test_an_industry_host_is_refused_for_a_trait_that_does_not_allow_it(allowed):
+    request = ApproveRequest(
+        url=INDUSTRY,
+        title="架空の決済セキュリティ手引き",
+        publisher="p",
+        traits=["health_data"],
+        approved_by="x",
+    )
+    with pytest.raises(CollectError):
+        approve(request, allowed, Fetch({INDUSTRY: DOC.encode()}))

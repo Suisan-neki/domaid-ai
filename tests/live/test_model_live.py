@@ -135,26 +135,32 @@ def test_profile_with_the_model_returns_traits_with_checked_evidence():
     assert all(e["lines"] for t in result["traits"] for e in t["model_evidence"])
 
 
-def test_propose_returns_candidates_checked_by_the_server(tmp_path):
+SYSTEMS = {
+    "payment": "架空の通販サイト。会員がクレジットカードで支払う。",
+    "finance": "架空の地方銀行のインターネットバンキング。預金の残高照会と振込を行う。",
+}
+
+
+@pytest.mark.parametrize("trait", ["payment", "finance"])
+def test_propose_returns_candidates_checked_by_the_server(tmp_path, trait):
     import shutil
 
     from domaid_ai.collect import ApproveRequest, ProposeRequest, approve, propose
 
     catalog = corpus_module.load_catalog(CORPUS)
     result = propose(
-        ProposeRequest(summary="架空の通販サイト。会員がクレジットカードで支払う。", traits=["payment"]),
+        ProposeRequest(summary=SYSTEMS[trait], traits=[trait]),
         catalog,
         model(),
         corpus_module.fetch_url,
     )
-    keep("propose", result)
+    keep(f"propose-{trait}", result)
     assert result["candidates"], result["not_found"]
-    assert all(
-        c["check"]["status"] in ("verified", "rejected", "already_listed") for c in result["candidates"]
-    )
+    statuses = ("verified", "manual", "rejected", "already_listed")
+    assert all(c["check"]["status"] in statuses for c in result["candidates"])
     verified = [c for c in result["candidates"] if c["check"]["status"] == "verified"]
     if not verified:
-        pytest.skip("確かめを通った候補がない（理由は propose.json）")
+        pytest.skip("確かめを通った候補がない（理由は propose-<特徴>.json）")
     # 了承と取り込みは一時的な一覧で試す（リポジトリの一覧は変えない）。
     shutil.copy(CORPUS / "catalog.json", tmp_path / "catalog.json")
     first = verified[0]
@@ -163,11 +169,11 @@ def test_propose_returns_candidates_checked_by_the_server(tmp_path):
             url=first["url"],
             title=first["title"],
             publisher=first["publisher"],
-            traits=["payment"],
+            traits=[trait],
             approved_by="live-test",
         ),
         tmp_path,
         corpus_module.fetch_url,
     )
-    keep("approve", added)
+    keep(f"approve-{trait}", added)
     assert added["status"] == "added" and added["ingested"]["chunks"] > 0
