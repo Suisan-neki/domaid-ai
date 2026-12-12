@@ -10,7 +10,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import corpus as corpus_module
-from .config import ConfigError, ModelConfig, corpus_dir, reject_old_names
+from .config import ConfigError, ModelConfig, corpus_dir, database_url, reject_old_names
+from .store import open_store
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,11 +33,16 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as error:
         print(error, file=sys.stderr)
         return 2
-    corpus = corpus_dir()
+    try:
+        store = open_store(corpus_dir(), database_url())
+    except Exception as error:  # データベースに接続できない・変更を適用できない
+        print(f"保存先を開けません: {type(error).__name__}: {error}"[:500], file=sys.stderr)
+        return 2
 
     if args.command == "sources":
-        catalog = corpus_module.load_catalog(corpus)
-        records = corpus_module.records(corpus)
+        catalog = store.catalog()
+        records = corpus_module.records(store)
+        print(f"保存先: {store.name}")
         for source in catalog.sources:
             print(f"{source.id}  {source.title}（{source.publisher}、分野：{catalog.domain_label(source)}）")
             for d in source.documents:
@@ -49,14 +55,27 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "ingest":
-        catalog = corpus_module.load_catalog(corpus)
-        ids = [d.id for s in catalog.sources for d in s.documents] if args.all else [args.document_id]
+        catalog = store.catalog()
+        if args.all:
+            documents = [d for s in catalog.sources for d in s.documents]
+            # 取得先のない文書（人が入手したファイルで取り込む文書）は --all では取り込めないので、案内だけ出す。
+            for d in documents:
+                if not d.url and not d.git:
+                    print(
+                        f"{d.id}: 取得先がないので飛ばします（domaid-ai ingest {d.id} --file で取り込む）",
+                        file=sys.stderr,
+                    )
+            ids = [d.id for d in documents if d.url or d.git]
+        else:
+            ids = [args.document_id]
         if not ids or ids == [None]:
             parser.error("文書のIDか --all を指定してください")
         failed = 0
         for document_id in ids:
             try:
-                record = corpus_module.ingest(corpus, document_id, args.file)
+                if args.file is not None:
+                    _warn_if_title_missing(catalog, document_id, args.file)
+                record = corpus_module.ingest(store, document_id, args.file)
                 print(json.dumps(asdict(record), ensure_ascii=False))
             except Exception as error:  # 取得できない文書は理由を出して続ける
                 failed += 1
@@ -82,13 +101,33 @@ def main(argv: list[str] | None = None) -> int:
             else "運営者が DOMAID_AI_PROVIDER・DOMAID_AI_MODEL と認証（ANTHROPIC_API_KEY・OPENAI_API_KEY、または DOMAID_AI_AUTH=proxy）を設定する必要があります。"
         )
         try:
-            app = create_app(token=token, corpus=corpus, model=model, model_note=note)
+            app = create_app(token=token, corpus=store, model=model, model_note=note)
         except ValueError as error:
             print(f"DOMAID_AI_TOKEN: {error}", file=sys.stderr)
             return 2
         uvicorn.run(app, host=args.host, port=args.port)
         return 0
     return 2
+
+
+def _warn_if_title_missing(catalog: corpus_module.Catalog, document_id: str, file: Path) -> None:
+    """収集で足した文書に別のファイルを取り込もうとしていないか、題名で確かめる（取り込みは止めない）。"""
+    from .collect import title_location
+
+    source, document = catalog.find(document_id)
+    if source.origin != "collected":
+        return
+    data = file.read_bytes()
+    try:
+        pages = corpus_module.pages_of(file.name, data)
+    except ValueError:
+        return  # 形式の誤りは取り込みの側で理由を出す
+    if title_location(document.listed_title, data, pages) is None:
+        print(
+            f"{document_id}: 注意: ファイルの冒頭にもPDFの文書情報にも題名「{document.listed_title}」の語が見つかりません。"
+            "了承した文書と同じか確かめてください",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":

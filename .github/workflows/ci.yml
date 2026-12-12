@@ -9,6 +9,22 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # 保存先（PostgreSQL）の試験に使う、消えてよいデータベース。試験のたびに public スキーマを作り直す。
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: domaid_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DOMAID_AI_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/domaid_test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3

@@ -107,3 +107,73 @@ def test_explain_returns_one_explanation_per_aspect_and_keeps_statuses():
     assert [a["status"] for a in result["aspects"]] == ["observed", "unsupported"]
     assert all(a["explanation"] for a in result["aspects"])
     assert result["verification_passed"] is False
+
+
+def test_profile_with_the_model_returns_traits_with_checked_evidence():
+    from domaid_ai.profile import ProfileRequest, profile
+
+    request = ProfileRequest.model_validate(
+        {
+            "summary": "架空の通販サイト。会員がクレジットカードで支払い、配送先を登録する。",
+            "paths": ["src/checkout/page.tsx", "src/members/address.ts", "README.md"],
+            "manifests": [
+                {"path": "package.json", "text": '{\n  "dependencies": {\n    "stripe": "17"\n  }\n}'}
+            ],
+            "excerpts": [
+                {
+                    "ref": "src/members/address.ts",
+                    "text": "type Address = {\n  name: string\n  zip: string\n}",
+                }
+            ],
+            "use_model": True,
+        }
+    )
+    result = profile(request, corpus_module.load_catalog(CORPUS), model())
+    keep("profile", result)
+    assert result["model"]["status"] == "used"
+    assert any(t["id"] == "payment" and "model" in t["found_by"] for t in result["traits"])
+    assert all(e["lines"] for t in result["traits"] for e in t["model_evidence"])
+
+
+SYSTEMS = {
+    "payment": "架空の通販サイト。会員がクレジットカードで支払う。",
+    "finance": "架空の地方銀行のインターネットバンキング。預金の残高照会と振込を行う。",
+}
+
+
+@pytest.mark.parametrize("trait", ["payment", "finance"])
+def test_propose_returns_candidates_checked_by_the_server(tmp_path, trait):
+    import shutil
+
+    from domaid_ai.collect import ApproveRequest, ProposeRequest, approve, propose
+
+    catalog = corpus_module.load_catalog(CORPUS)
+    result = propose(
+        ProposeRequest(summary=SYSTEMS[trait], traits=[trait]),
+        catalog,
+        model(),
+        corpus_module.fetch_url,
+    )
+    keep(f"propose-{trait}", result)
+    assert result["candidates"], result["not_found"]
+    statuses = ("verified", "manual", "rejected", "already_listed")
+    assert all(c["check"]["status"] in statuses for c in result["candidates"])
+    verified = [c for c in result["candidates"] if c["check"]["status"] == "verified"]
+    if not verified:
+        pytest.skip("確かめを通った候補がない（理由は propose-<特徴>.json）")
+    # 了承と取り込みは一時的な一覧で試す（リポジトリの一覧は変えない）。
+    shutil.copy(CORPUS / "catalog.json", tmp_path / "catalog.json")
+    first = verified[0]
+    added = approve(
+        ApproveRequest(
+            url=first["url"],
+            title=first["title"],
+            publisher=first["publisher"],
+            traits=[trait],
+            approved_by="live-test",
+        ),
+        tmp_path,
+        corpus_module.fetch_url,
+    )
+    keep(f"approve-{trait}", added)
+    assert added["status"] == "added" and added["ingested"]["chunks"] > 0

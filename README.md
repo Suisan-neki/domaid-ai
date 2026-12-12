@@ -6,6 +6,8 @@
 2. **対話による試験範囲の決定と結果の説明**：開発者の不安から、domaidの「確かめる部分」の下書きを作る。domaidの試験結果を受け取り、domaidが観測したこと・未確認のことを分けて説明する。
 3. **コードをたどった懸念**：対象の操作（例：会員の新規登録）を出発点に、domaidが固定したコミットから返す検索の結果と読み取った範囲を使って、処理の推定と懸念を、根拠の行と確かめ方つきで返す。検索と読み取りの往復はdomaidが回す（`POST /v1/investigate`）。
 
+4. **分野の推定と文書の収集**：リポジトリの説明・パス・依存関係の定義から特徴（扱うデータなど）を推定し（`POST /v1/profile`。`use_model` でモデルにも推定させ、根拠の行をサーバーが確かめる）、一覧に文書がない特徴について、モデルにWeb検索で公開ガイドラインの候補を挙げさせる（`POST /v1/sources/propose`。Claude のときだけ）。サーバーが候補を取得して確かめ、人が了承したものだけを一覧に足して取り込む（`POST /v1/sources/collected`）。
+
 試験の実行と判定はdomaidが行う。このリポジトリのAIは、候補・下書き・説明を作るだけで、合否や観測の状態を決めない。照合の結果は適合・準拠・安全性の判断ではない。設計とdomaidとの接続は [docs/design.md](docs/design.md)、開発の決まりは [AGENTS.md](AGENTS.md)。
 
 ## 照合に使う文書
@@ -28,7 +30,9 @@
 | NIST Cybersecurity Framework (CSF) 2.0 | NIST | 取り込めた（2026-11-06） |
 | OWASP Top 10:2025（日本語訳） | OWASP Foundation（CC BY-SA 4.0） | 取り込めた（2026-11-06）。タグがないためコミットを固定 |
 
-取り込んだ本文は `corpus/data/` に保存し、リポジトリには入れない。有料の規格（ISO・IEC・JIS。Pマークの JIS Q 15001 を含む）の本文は扱わない。
+収集で足した文書は、一覧で `origin: "collected"`、分野 `collected`（表示名「収集した文書（人が了承）」）になり、了承した人と日時を `collected` に記録する。収集でモデルに検索させ、サーバーが取得する発行元は、一覧の `publishers` に限る。`applies_to` が空の発行元はどの特徴でも許し、特徴の id を書いた発行元はその特徴だけで許す。最初から置くのは分野を問わない発行元（`go.jp`・`nist.gov`・`europa.eu`・`owasp.org`・`jpcert.or.jp`）だけで、業界団体などの分野の発行元は、洗い出して人が了承したものを足す（洗い出しは未実装）。有償・会員向け・利用規約への同意が要る発行元は `fetch: "manual"` とし、サーバーは取得しない。候補として挙げ、了承すると一覧に足すだけにして、人が入手したファイルを `domaid-ai ingest <文書ID> --file` で取り込む。範囲は人が書き足す。了承したものの置き場所は保存先による（下の「保存先」）。
+
+取り込んだ本文は保存先（PostgreSQL か `corpus/data/`）に置き、リポジトリには入れない。有料の規格（ISO・IEC・JIS。Pマークの JIS Q 15001 を含む）の本文は扱わない。
 
 ## 使い方
 
@@ -38,7 +42,18 @@ uv run domaid-ai sources
 uv run domaid-ai ingest --all
 ```
 
-取り込んだ文書は `corpus/data/<文書ID>/snapshot.json`（取得記録と断片を一つにまとめたもの）に保存する。以前の形式（`record.json`・`chunks.jsonl`）は読まないため、以前に取り込んだ環境では取り込み直す。
+### 保存先
+
+一覧はストック（リポジトリの `corpus/catalog.json`。人がレビューしてコミットしたもの）と、その場で集めて人が了承したもの（収集の文書と、そのとき足した特徴）に分け、取り込んだ断片とともに保存先に置く。
+
+| `DOMAID_AI_DATABASE_URL` | 保存先 | 使う場面 |
+| --- | --- | --- |
+| 設定する（例 `postgresql://user:pass@host:5432/domaid`） | PostgreSQL。ストックの `catalog.json` は読むだけで書き換えない | 複数のサーバー・利用者から同時に書き込む、コンテナのようにディスクが消える環境で動かす |
+| 設定しない | `corpus/catalog.json` を書き換え、断片を `corpus/data/` に置く | 手元で1つのプロセスから使う。複数のサーバーから書くと排他が効かない |
+
+PostgreSQL は起動時（`serve`・`sources`・`ingest`）に表を作り、足りない変更を版の順に適用する（複数のサーバーが同時に起動しても一つずつ）。同じURLの収集の文書は、一意の制約と鍵で二重に足さない。取り込みは文書ごとに取得記録と断片を一つのトランザクションで置き換え、照合は同じ時点の取得記録と断片を読む。PostgreSQL に切り替えたら、文書は `domaid-ai ingest --all` で取り込み直す（`corpus/data/` からは移さない）。了承した収集の文書をストックに移す（Git にコミットする）書き出しは、まだない。
+
+ファイルに保存する場合、取り込んだ文書は `corpus/data/<文書ID>/snapshot.json`（取得記録と断片を一つにまとめたもの）に保存する。以前の形式（`record.json`・`chunks.jsonl`）は読まないため、以前に取り込んだ環境では取り込み直す。
 
 ```sh
 rm -f corpus/data/*/record.json corpus/data/*/chunks.jsonl
@@ -71,6 +86,7 @@ uv run domaid-ai serve
 | `DOMAID_AI_BASE_URL` | `https://api.anthropic.com` か `https://api.openai.com/v1` | 接続先 |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | なし | 選んだ提供元のキー。ほかの提供元のキーでは代用しない |
 | `DOMAID_AI_AUTH=proxy` | なし | プロキシが認証を付ける場合に、キーの代わりに指定する |
+| `DOMAID_AI_DATABASE_URL` | なし（ファイルに保存） | 一覧のうち了承したものと、取り込んだ断片を置く PostgreSQL（上の「保存先」） |
 
 既定のモデルを Claude Opus 5.5 にした理由：照合とコードをたどる往復は、引用や根拠の行をサーバーが検証し、外れた応答は返さないので、モデルの読み違いはそのまま失敗と再実行の費用になる。Opus 5.5 は現行の Opus で、Opus 5 より単価が低い（入力 $4・出力 $20／100万トークン、2026-12 時点）。費用を下げたいときは `DOMAID_AI_MODEL=claude-sonnet-5-5`（入力 $2・出力 $10）や `DOMAID_AI_EFFORT=medium` に変える。Opus 5.5 の effort の既定は medium だが、読み違いの費用が大きいので high を指定している。品質と費用の比較はまだ実際のモデルで測っていない。
 

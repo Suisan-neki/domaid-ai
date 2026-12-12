@@ -115,6 +115,29 @@
           "credit card"
         ]
       }
+    },
+    {
+      "id": "finance",
+      "label": "金融機関の業務や、預金・送金・融資の情報を扱う",
+      "signals": {
+        "packages": [],
+        "paths": [
+          "banking",
+          "remittance"
+        ],
+        "words": [
+          "銀行",
+          "金融機関",
+          "預金",
+          "送金",
+          "振込",
+          "融資",
+          "証券",
+          "信用金庫",
+          "banking",
+          "remittance"
+        ]
+      }
     }
   ],
   "sources": [
@@ -415,6 +438,48 @@
           }
         }
       ]
+    }
+  ],
+  "publishers": [
+    {
+      "host": "go.jp",
+      "name": "日本の政府機関",
+      "kind": "government",
+      "applies_to": [],
+      "fetch": "auto",
+      "note": ""
+    },
+    {
+      "host": "nist.gov",
+      "name": "NIST",
+      "kind": "government",
+      "applies_to": [],
+      "fetch": "auto",
+      "note": ""
+    },
+    {
+      "host": "europa.eu",
+      "name": "EUの機関",
+      "kind": "government",
+      "applies_to": [],
+      "fetch": "auto",
+      "note": ""
+    },
+    {
+      "host": "owasp.org",
+      "name": "OWASP",
+      "kind": "other",
+      "applies_to": [],
+      "fetch": "auto",
+      "note": ""
+    },
+    {
+      "host": "jpcert.or.jp",
+      "name": "JPCERT コーディネーションセンター",
+      "kind": "other",
+      "applies_to": [],
+      "fetch": "auto",
+      "note": ""
     }
   ]
 }

@@ -28,7 +28,9 @@
 | --- | --- | --- |
 | `GET /v1/health` | — | モデルの設定状況、取り込み済みの文書 |
 | `GET /v1/sources` | — | 文書の一覧と取り込みの記録、分野（`domains`）と分類（`groups`） |
-| `POST /v1/profile` | `summary`、`paths[]`（ファイルのパス）、`manifests[{path,text}]`（依存関係の定義） | `status:"candidate"`、`method:"rules"`、`traits[{id,label,evidence[{kind,signal,ref,matched}]}]`、`sources{applicable,not_applicable[{source_id,applies_when}]}`、`uncovered_traits`、`manifests_skipped`、`known_traits`、`limits`。モデルを呼ばないので、モデルが未設定でも答える |
+| `POST /v1/profile` | `summary`、`paths[]`（ファイルのパス）、`manifests[{path,text}]`（依存関係の定義）、任意の `excerpts[{ref,text}]`、`use_model`（既定は偽） | `status:"candidate"`、`method:"rules"\|"rules+model"`、`traits[{id,label,found_by[],confidence:high\|low,evidence[{kind,signal,ref,matched}],model_evidence[{ref,start,end,lines,why}]}]`、`other_features[{label,why,evidence}]`、`questions`、`model{status:not_requested\|not_configured\|failed\|used, dropped?, material_truncated?, model_call?}`、`sources{applicable,not_applicable[{source_id,applies_when}]}`、`uncovered_traits`、`manifests_skipped`、`known_traits`、`limits`。`use_model` が偽ならモデルを呼ばない。モデルが未設定・失敗のときも、手がかりの結果を200で返す |
+| `POST /v1/sources/propose` | `summary`、`traits[]`（人が確かめた特徴の id）、`features[{label,why}]`（一覧にない特徴。`/v1/profile` の `other_features`）。どちらか1つ以上 | `status:"candidate"`、`candidates[{target,target_label,title,publisher,url,page_url,why,check{status:verified\|manual\|rejected\|already_listed, reasons, publisher?, title_found_in?, sha256?, bytes?, pages?, first_lines?}}]`、`not_found`、`skipped[{target,reason:"already_covered",source_ids}]`、`allowed_hosts`（検索を許したホスト）、`model_call`（`web_search_requests` を含む）、`limits`。文書のある特徴だけならモデルを呼ばない。モデルが未設定なら503、OpenAI では502（Web検索は Claude だけ） |
+| `POST /v1/sources/collected` | `url`、`title`、`publisher`、任意の `page_url`、`traits[]` か `new_trait{id,label}`、`approved_by`、任意の `manual`、任意の `proposal`（候補の `model_call`） | `status:"added"\|"awaiting_file"\|"already_listed"`、`source_id`、`document_id`、`ingested`（取り込みの記録。`awaiting_file` では null）、`ingest_command`（`awaiting_file` のとき）。モデルは呼ばない。発行元を確かめ、自動で取得する文書は形式・題名を取得し直して確かめる。通らなければ422で一覧を変えない |
 | `POST /v1/scan` | `system.summary`、`system.excerpts[{ref,text}]`、任意の `system.code_commit` と `system.screens`、`source_ids` か `traits`（どちらか一方）、`max_passages`、`answers[{question,answer}]`（ヒアリングの回答） | `findings[{status:"candidate", requirement, relevance, citations[{passage_id, source_id, document_id, domain, domain_label, group, group_label, source, document, version, page, origin, sha256, fetched_at, excerpt}], system_refs, verification{method, method_label, support, support_label, executable_check, how}, unknowns, personal_data, patient_data, priority}]`、`groups[{id,label}]`（画面で候補を並べる分類と順番）、`questions[{id,text,why,options}]`（ヒアリングの質問）、`priority_rule`、`not_covered`、`passages`、`limits` 候補の文（`requirement`）は、断片の要求をこのシステムに当てはめた具体的な一文にさせる（2026-11-21）。システムの説明とコードの抜粋にある言葉を使い、規程や権限の定めがシステムの動作に表れる場合は、その動作を書かせる。断片にない要求は足させず、当てはめ方が分からないときは断片の要求のまま書いて `unknowns` に分からない点を書かせる。根拠の断片の検証は変えていない。ヒアリングの質問（`questions`）は、答えによって試験で確かめられる候補の期待する結果が変わることだけに絞らせ、多くとも3件にする（2026-11-21。それまでは「照合や試験の組み立てに影響すること」を最大5件）。運用の予定や将来の計画のように、答えても試験の期待が変わらないことは質問にせず、必要なら候補の `unknowns` に書かせる |
 | `POST /v1/ask` | `question`、任意の `system` | 断片だけを根拠にした `answer`、`citations`（出典の形は scan と同じ）、`grounded`（根拠の断片があったか） |
 | `POST /v1/plan` | `system`（scan と同じ形）、`findings[{id,requirement,how,source?}]`、`answers`、`evidence[{ref,text}]?`、`run{runtime,entrypoints}?` | 試験の案 `tests[{id,name,kind,finding_ids,steps,pass,observation,trial?,trial_note?}]`、`not_planned[{finding_id,reason}]`。同じ候補を二つの試験に入れない。観測の種類は判定に使える種類だけ。案は人が了承するまで実行されない。`source: "concern"` の候補は、コードをたどって出た懸念で、懸念が起きていないことを確かめる試験にする（省略はガイドラインの候補。モデルへ渡す形も従来どおり）。`evidence` は懸念の候補の根拠の行の前後（行番号つき、`ref` は「パス:最初の行-最後の行」）で、照合で読んだファイルの抜粋とは別に渡す。照合をしていない懸念だけの案では、`system.excerpts` は空で、`evidence` だけがある。`ref` の末尾の `@コミット` は、前のコミットから引き継いだ懸念の根拠で、そのコミットの行であることを指示文で伝える |
@@ -69,9 +71,41 @@
 - 出典の `applies_when` は、その出典を照合の候補に入れる特徴（どれか1つが当てはまればよい）。分野を問わない出典は空で常に候補に入り、分野の出典は空にできない（読み込みで拒否する）。
 - `/v1/profile` は、依存関係の定義から取り出した依存の名前、ファイルのパス、説明の文を手がかりと照らし、当たった特徴と当たった場所を返す。英数字の手がかりは語の先頭が一致するものだけに当て（`fhir` は `@medplum/fhirtypes` に当たり、`xfhir` には当たらない）、和文の手がかりは文字列として含むかで当てる。読める依存関係の定義は `package.json`・`pyproject.toml`・`Cargo.toml`・`requirements*.txt`・`go.mod` で、読めない定義は `manifests_skipped` に理由を入れ、ほかの材料で推定を続ける。推定した特徴を条件に持つ出典が一覧にない場合は `uncovered_traits` に入れる。
 - 推定は候補で、人が確かめた特徴を `/v1/scan` の `traits` に渡す。`traits` を渡すと、条件に当てはまらない出典は候補から外し、`sources` で `not_applicable` と条件を返す。空の配列は「特徴なし」で、分野を問わない出典だけで照合する。`traits` を省略した要求は従来どおりすべての出典を候補にする。一覧にない特徴は422で拒否する。
-- まだないもの：モデルによる推定（根拠の行を検証する）、domaid の画面で特徴を確かめて渡すこと、法域（日本・EUなど）の推定、分野の文書がない特徴の文書の収集（人が了承してから取り込む、2026-12-10 本人決定）。
+- domaid の画面で特徴を確かめて渡すことは domaid#323 で入った（手がかりの段だけ）。
 
-取り込みは文書ごとに、取得記録（取得先・取得日・SHA-256）と断片を一つのファイル（`corpus/data/<文書ID>/snapshot.json`）にまとめ、一時ファイルから置き換える。照合は一度に読んだスナップショットから断片と取得記録を取るため、照合と同時に新版を取り込んでも、旧版の本文に新版のSHA-256を付けない。取り込みに失敗した場合は、以前の有効な版が残る。
+### モデルによる特徴の推定（`/v1/profile` の `use_model`）
+
+2026-12-10 追記（設計案の段階2）。
+
+- `use_model` を真にしたときだけ、説明・パス（先頭3000件）・依存関係の定義・抜粋（`excerpts`）を、ref ごとの行の並びとしてモデルへ送る。1項目600行・全体15万文字で切り詰め、切り詰めた ref を `model.material_truncated` に入れる。同じ ref の資料が二つあれば、後の方は渡さない（根拠の行がどちらを指すか決まらないため）。送ってよいかの確認は、照合と同じく domaid が行う。domaid の画面からモデルの推定を呼ぶ変更は、まだない。
+- モデルには、一覧の特徴（`known_traits`）から当てはまるものと、一覧にない特徴（`other_features`）を、根拠の行（ref・開始行・終了行、40行まで）つきで挙げさせる。サーバーは根拠の行が渡した資料にあるかを確かめ、ない根拠は捨て、根拠が残らない特徴は捨てて `model.dropped` に入れる（応答全体は拒まない）。根拠の行の中身はサーバーが資料から写す。
+- 手がかりとモデルの両方が挙げた特徴は `confidence: high`、片方だけなら `low`。どちらも候補で、人が確かめた特徴だけを照合に渡す。
+- モデルが未設定（`not_configured`）・失敗（`failed`）のときは、手がかりの結果だけを返す。推定で照合を止めない。
+- まだないもの：法域（日本・EUなど）の推定。モデルの `other_features` や `questions` でEUの利用者などが挙がることはあるが、文書の選択には使っていない（法域を日本に限るかは未決）。
+
+### 文書の収集（`/v1/sources/propose`、`/v1/sources/collected`）
+
+2026-12-10 追記（設計案の段階4）。収集した文書は人が了承してから照合に使う（2026-12-10 本人決定）。
+
+- 候補：一覧に文書がない特徴（`traits` のうち、どの出典の `applies_when` にもないもの）と `features` について、モデルに Web 検索（Claude の `web_search_20260318`、`allowed_domains` は、対象の特徴に許した発行元のホスト）で候補を挙げさせる。構造化出力とWeb検索の併用は 2026-12-10 に実際のAPIで動くことを確かめた。検索が `pause_turn` で止まったら3回まで続けさせる。OpenAI の web_search は実際のAPIで確かめていないので、OpenAI では使えない（502）。
+- 確かめ：サーバーが候補ごとに、https であること、ホストが、その候補の特徴に許した発行元（一覧の `publishers` のうち、`applies_to` が空のものと、その特徴を `applies_to` に含むもの。一覧にない特徴は `applies_to` が空のものだけ）かその下位のホストであること（検索のフィルタに任せず、サーバーでも確かめる）、リダイレクトを追わずに取得できること、PDF・Markdown・テキストであること、題名の主な部分（括弧を除いた4文字以上の最長の区切り）が本文の最初の3ページか PDF の文書情報の題名にあることを確かめる。表紙が画像の PDF では本文に題名がないため、文書情報も見る（IPA の PDF で確認）。通らない候補も、理由をつけて返す。許可のホストでない候補は取得しない。発行元が `fetch: "manual"` の候補は取得せず、取得が HTTP 401・403 で拒まれた候補とともに `manual`（人が入手すれば取り込める）として返す。
+- 了承：`/v1/sources/collected` は、人が選んだ候補を取得し直して同じ確かめをし、通れば一覧に `origin: "collected"`、分野と分類 `collected` の出典として足し、確かめた本文をそのまま取り込む。出典の id は URL の SHA-256 の先頭12桁から作る。同じ URL がすでに一覧にあれば足さず、取り込みに失敗していた場合だけ取り込み直す（やり直しても増えない）。一覧は書く前に読み込めることを確かめ、一時ファイルから置き換える。一覧の特徴にない特徴（`other_features`）の文書は、`new_trait` で特徴を一覧に足して条件にする（手がかりは空で、人が書き足す）。
+- 照合の引用には分野 `collected`（表示名「収集した文書（人が了承）」）が入るので、画面で区別できる。版の名称は今と同じく人が記入する。
+- 発行元は一覧の `publishers` に持ち、`applies_to`（特徴の id。空なら分野を問わない）で許す特徴を決める。最初から置くのは分野を問わない発行元（`go.jp`・`nist.gov`・`europa.eu`・`owasp.org`・`jpcert.or.jp`）だけにする。2026-12-11 にいったん金融・決済の業界団体（FISC・日本銀行・全国銀行協会・PCI SSC・日本クレジット協会）を手で書いたが、同日の本人の方針で外した。分野の発行元は、どの分野でも洗い出す仕組み（設計 https://claude.ai/artifact/YDHbH4dNjZETCNhSXQ4QUp 、未実装）で見つけ、人が了承したものを足す。外した団体は、洗い出しで出てくるかを確かめる試験の答えに使う。発行元のホストに IP アドレスと punycode は使えない。
+- 人が入手する文書：了承すると、取得先（`url`）のない文書として一覧に足し（`collected.fetch: "manual"`、`page_url` に候補のURL）、`awaiting_file` を返す。運営者が `domaid-ai ingest <文書ID> --file <ファイル>` で取り込むまで、照合には使われない（`/v1/scan` の `sources` で `not_ingested`）。取り込むとき、ファイルの冒頭と PDF の文書情報に題名の語がなければ注意を出す（取り込みは止めない）。`ingest --all` はこの文書を飛ばす。取り込む前に、利用条件（取り込んだ断片をモデルの提供元へ送ってよいかを含む）を人が確かめる。本文は保存先（PostgreSQL か `corpus/data/`）に置き、リポジトリには入れない。
+- 実際のモデルでの確認（2026-12-11）：決済では日本クレジット協会の「クレジットカード・セキュリティガイドライン【6.0版】」が確かめを通り、PCI DSS は manual になった。金融では FISC の「安全対策基準・解説書（第14版）」が manual、金融庁の監督指針と日本銀行の資料が確かめを通った。全国銀行協会の候補は本文ではなく案内のページ（HTML）だったため落ちた。この開発環境からは `meti.go.jp` の文書が HTTP 403 で取れず、manual になる。
+- domaid の画面（候補を並べて了承する画面）は、まだない。
+
+### 保存先（`store.py`）
+
+2026-12-11 追記。二層の構成（ストックとその場の収集）にそろえ、ストックの一覧（`corpus/catalog.json`）は Git で管理し、その場で集めて了承したもの（`collected_sources`：出典と、そのとき足した特徴）と取り込んだ断片（`ingested_documents`・`chunks`）を保存先に置く。`DOMAID_AI_DATABASE_URL` を設定すると PostgreSQL（複数のサーバー・利用者から同時に書き込み、ディスクが消える環境で動かすため。SQLite は使わない、本人判断）、設定しないとファイル（手元で1つのプロセスから使う）。
+
+- 一覧はストックに了承したものを合わせて作り、合わせたあとに検証する。了承は `pg_advisory_xact_lock` で一つずつ処理し、同じURLは `collected_sources.url` の一意の制約でも防ぐ。確かめている間に別のサーバーが同じURLを足した場合は `already_listed` を返す。
+- 表の変更は `store.MIGRATIONS` に版の順に足し、起動時に `schema_migrations` を見て未適用のものだけを、鍵を取って適用する。適用済みの版は書き換えない。
+- 取り込みは文書ごとに、取得記録と断片を一つのトランザクションで置き換える。照合は `REPEATABLE READ` の読み取りで同じ時点の取得記録と断片を読む。
+- 設計案にある発行元の了承・却下の記録、文書の版の系列、洗い出しの地図、利用額の記録は、まだ表にない（洗い出しを作るときに足す）。ストックへの昇格（データベースから JSON に書き出す）も未実装。
+
+ファイルに保存する場合、取り込みは文書ごとに、取得記録（取得先・取得日・SHA-256）と断片を一つのファイル（`corpus/data/<文書ID>/snapshot.json`）にまとめ、一時ファイルから置き換える。照合は一度に読んだスナップショットから断片と取得記録を取るため、照合と同時に新版を取り込んでも、旧版の本文に新版のSHA-256を付けない。取り込みに失敗した場合は、以前の有効な版が残る。
 
 `verification.support` は、その確認の方法をdomaidがどこまで扱えるか（`judged` 判定できる・`recorded_only` 記録のみ・`inference` 推定・`unsupported` domaidでは観測できない・`human` 人による確認）。`executable_check` は `judged` のときだけ真で、それ以外の候補は試験が通っても未確認のまま残る。各応答の `model_call` には、指定したモデル名・APIが返したモデル名・応答のID・トークン数を記録する。
 
@@ -117,6 +151,8 @@ domaidが `run`（依存の少ないアプリとして試験環境で動かせ�
 - `/flow` の照合（`/v1/scan`）と試験の案（`/v1/plan`）：`docs/validation-flow-live-2026-11-06.md`、`docs/validation-clinic-demo-2026-11-07.md`
 
 ## 未実装・未確認
+
+- PostgreSQL の保存先は、手元の PostgreSQL 16 と CI のサービスコンテナで試験した。本番の運用（接続の数、バックアップ、断片が増えたときの読み込みの速さ）は確かめていない。照合のたびに断片を全部読むので、文書が増えたらデータベースの中で絞り込む形に変える必要がある。
 
 - 回答の品質の評価。候補の当たり外れを体系的に測っていない。
 - `/v1/investigate` は偽のモデルでだけ試験した。実際のモデルで往復を通すのは、domaidの側で往復を作った後に行う（Suisan-neki/domaid#230 の段階4）。

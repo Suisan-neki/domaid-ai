@@ -104,3 +104,9 @@ class ModelConfig:
 def corpus_dir(env: dict[str, str] | None = None) -> Path:
     env = dict(os.environ) if env is None else env
     return Path(env.get("DOMAID_AI_CORPUS", Path(__file__).resolve().parents[2] / "corpus"))
+
+
+def database_url(env: dict[str, str] | None = None) -> str | None:
+    """PostgreSQL の接続先（例 postgresql://user@host/db）。未設定なら、一覧のディレクトリのファイルに保存する。"""
+    env = dict(os.environ) if env is None else env
+    return env.get("DOMAID_AI_DATABASE_URL") or None

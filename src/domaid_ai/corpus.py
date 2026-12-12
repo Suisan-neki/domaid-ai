@@ -16,6 +16,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -56,6 +57,10 @@ class Source(BaseModel):
     page_url: str | None = None
     license_note: str
     documents: list[Document] = Field(default_factory=list)
+    # 人が選んで一覧に載せた文書（curated）か、モデルが挙げた候補を人が了承して足した文書（collected）か。
+    origin: Literal["curated", "collected"] = "curated"
+    # collected のときの了承の記録（了承した人、日時、候補を挙げたモデルの呼び出し）。
+    collected: dict[str, Any] | None = None
 
 
 class Group(BaseModel):
@@ -78,6 +83,41 @@ class Signals(BaseModel):
     paths: list[str] = Field(default_factory=list)
     # システムの説明の文。
     words: list[str] = Field(default_factory=list)
+
+
+class Publisher(BaseModel):
+    """文書を集めてよい発行元。host はそのホストか下位のホスト（例：go.jp なら www.mhlw.go.jp）に当てる。
+
+    分野ごとの業界団体を一覧に手で書くことはしない（2026-12-11 本人の方針）。最初から置くのは分野を問わない
+    発行元（政府機関・標準化団体など）だけで、分野の発行元は洗い出し（設計 https://claude.ai/artifact/YDHbH4dNjZETCNhSXQ4QUp ）
+    で見つけ、人が了承したものを足す。
+
+    fetch が manual の発行元（有償・会員向け・利用規約への同意が要る文書など）は、サーバーが取得しない。
+    候補として挙げ、人が入手したファイルを取り込む（`domaid-ai ingest <文書ID> --file`）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+    name: str
+    # 官公庁（government）・業界団体（industry）・標準化団体（standards）・学会（academic）・その他（other）。
+    kind: Literal["government", "industry", "standards", "academic", "other"] = "other"
+    # この発行元を許す特徴（Catalog.traits の id）。空なら分野を問わず許す。
+    applies_to: list[str] = Field(default_factory=list)
+    fetch: Literal["auto", "manual"] = "auto"
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _host_is_a_name(self) -> Publisher:
+        # IP アドレスと punycode のホストは、似た名前の取り違えや内側への取得を防ぐため許さない。
+        labels = self.host.split(".")
+        if labels[-1].isdigit() or any(label.startswith("xn--") for label in labels):
+            raise ValueError(f"発行元のホストに IP アドレスや punycode は使えません: {self.host}")
+        return self
+
+    def matches(self, host: str) -> bool:
+        host = host.lower().rstrip(".")
+        return host == self.host or host.endswith(f".{self.host}")
 
 
 class Trait(BaseModel):
@@ -105,6 +145,8 @@ class Catalog(BaseModel):
     # 推定する特徴。分野の文書を選ぶ条件に使う。
     traits: list[Trait] = Field(default_factory=list)
     sources: list[Source]
+    # 文書の収集（/v1/sources/propose）で検索・取得を許す発行元。
+    publishers: list[Publisher] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _references_are_known(self) -> Catalog:
@@ -130,7 +172,23 @@ class Catalog(BaseModel):
                 raise ValueError(f"{source.id} は分野の文書なので applies_when が必要です")
             if source.domain == "common" and source.applies_when:
                 raise ValueError(f"{source.id} は分野を問わない文書なので applies_when を付けません")
+            if (source.origin == "collected") != (source.collected is not None):
+                raise ValueError(f"{source.id} の origin と了承の記録（collected）が合いません")
+        source_ids = [s.id for s in self.sources]
+        if len(set(source_ids)) != len(source_ids):
+            raise ValueError("sources の id が重複しています")
+        hosts = [p.host for p in self.publishers]
+        if len(set(hosts)) != len(hosts):
+            raise ValueError("publishers の host が重複しています")
+        for publisher in self.publishers:
+            unknown = [t for t in publisher.applies_to if t not in trait_ids]
+            if unknown:
+                raise ValueError(f"発行元 {publisher.host} の applies_to が traits にありません: {unknown}")
         return self
+
+    def publishers_for(self, trait_id: str | None) -> list[Publisher]:
+        """その特徴の文書を集めるときに許す発行元。一覧にない特徴（trait_id が None）は分野を問わない発行元だけ。"""
+        return [p for p in self.publishers if not p.applies_to or (trait_id and trait_id in p.applies_to)]
 
     def applicable(self, source: Source, traits: set[str]) -> bool:
         """推定した特徴で、この出典を照合の候補に入れるか。"""
@@ -220,12 +278,20 @@ def pdf_pages(data: bytes) -> list[str]:
     return [page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages]
 
 
+class FetchError(OSError):
+    """取得の失敗。status は HTTP の状態コード。"""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 def fetch_url(url: str) -> bytes:
     # 環境のプロキシと証明書の設定に従う。リダイレクトは公開元の同じ文書への移動に限らないため追わない。
     with httpx.Client(timeout=120, follow_redirects=False, trust_env=True) as client:
         response = client.get(url)
     if response.status_code != 200:
-        raise OSError(f"{url} を取得できません（HTTP {response.status_code}）")
+        raise FetchError(f"{url} を取得できません（HTTP {response.status_code}）", response.status_code)
     if len(response.content) > MAX_DOCUMENT_BYTES:
         raise OSError(f"{url} が上限（{MAX_DOCUMENT_BYTES}バイト）を超えます")
     return response.content
@@ -272,12 +338,32 @@ def git_markdown(location: GitLocation) -> list[tuple[str, str]]:
         return [(p.name, p.read_text(encoding="utf-8")) for p in sorted(root.glob("*.md"))]
 
 
-def ingest(corpus: Path, document_id: str, file: Path | None = None) -> IngestRecord:
-    """文書を取り込み、`corpus/data/<文書ID>/` に記録と断片を保存する。"""
-    catalog = load_catalog(corpus)
+def ingest(
+    target: Any, document_id: str, file: Path | None = None, fetched: bytes | None = None
+) -> IngestRecord:
+    """文書を取り込み、保存先（target：Store か、一覧のディレクトリ）に取得記録と断片を保存する。
+
+    fetched は、直前に document.url から取得した本文（収集の了承で、確かめた本文をそのまま取り込むため）。
+    """
+    from .store import store_of
+
+    store = store_of(target)
+    record, chunks = prepare(store.catalog(), document_id, file, fetched)
+    store.save_snapshot(record, chunks)
+    return record
+
+
+def prepare(
+    catalog: Catalog, document_id: str, file: Path | None = None, fetched: bytes | None = None
+) -> tuple[IngestRecord, list[Chunk]]:
+    """文書を取得して断片に分け、取得記録を作る（保存はしない）。"""
     source, document = catalog.find(document_id)
     pages: list[tuple[str, str]]
-    if file is not None:
+    if fetched is not None and document.url:
+        data = fetched
+        origin = document.url
+        pages = _pages_of(document.url, data)
+    elif file is not None:
         data = file.read_bytes()
         origin = f"file:{file.name}（運営者が取得したファイル。取得元: {document.url or document.git}）"
         pages = _pages_of(file.name, data)
@@ -309,9 +395,15 @@ def ingest(corpus: Path, document_id: str, file: Path | None = None) -> IngestRe
         chunks=len(chunks),
         first_lines=" ".join(first.split())[:300],
     )
-    # 取得記録と断片を一つのファイルにまとめ、一時ファイルから置き換える。読む側は、取得記録と断片が
-    # 別の版になった状態を見ない。ここまでで失敗した場合は、以前の有効な版がそのまま残る。
-    out = corpus / "data" / document.id
+    return record, chunks
+
+
+def write_snapshot(corpus: Path, record: IngestRecord, chunks: list[Chunk]) -> None:
+    """取得記録と断片を一つのファイルにまとめ、一時ファイルから置き換える（ファイルに保存するとき）。
+
+    読む側は、取得記録と断片が別の版になった状態を見ない。ここまでで失敗した場合は、以前の有効な版がそのまま残る。
+    """
+    out = corpus / "data" / record.document_id
     out.mkdir(parents=True, exist_ok=True)
     # 一時ファイルは取り込みごとに別の名前にする（同じプロセスで並行して取り込んでも混ざらない）。
     with tempfile.NamedTemporaryFile(
@@ -326,7 +418,11 @@ def ingest(corpus: Path, document_id: str, file: Path | None = None) -> IngestRe
         os.replace(temporary, out / SNAPSHOT)
     finally:
         temporary.unlink(missing_ok=True)
-    return record
+
+
+def pages_of(name: str, data: bytes) -> list[tuple[str, str]]:
+    """（ページ、本文）の並び。PDF・Markdown・テキスト以外は ValueError。"""
+    return _pages_of(name, data)
 
 
 def _pages_of(name: str, data: bytes) -> list[tuple[str, str]]:
@@ -345,8 +441,15 @@ class Snapshot:
     chunks: tuple[Chunk, ...]
 
 
-def load_snapshots(corpus: Path) -> dict[str, Snapshot]:
-    """取り込み済みの文書を、文書ごとに一度の読み込みで取得記録と断片を一緒に読む。"""
+def load_snapshots(target: Any) -> dict[str, Snapshot]:
+    """取り込み済みの文書を、文書ごとに取得記録と断片を一緒に読む（target は Store か一覧のディレクトリ）。"""
+    from .store import store_of
+
+    return store_of(target).snapshots()
+
+
+def read_snapshot_files(corpus: Path) -> dict[str, Snapshot]:
+    """ファイルに保存した取得記録と断片を、文書ごとに一度の読み込みで一緒に読む。"""
     found = {}
     for path in sorted((corpus / "data").glob(f"*/{SNAPSHOT}")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -358,8 +461,10 @@ def load_snapshots(corpus: Path) -> dict[str, Snapshot]:
     return found
 
 
-def records(corpus: Path) -> dict[str, IngestRecord]:
-    return {k: s.record for k, s in load_snapshots(corpus).items()}
+def records(target: Any) -> dict[str, IngestRecord]:
+    from .store import store_of
+
+    return {k: s.record for k, s in store_of(target).snapshots().items()}
 
 
 def chunks_of(snapshots: dict[str, Snapshot], source_ids: list[str] | None = None) -> list[Chunk]:
@@ -368,5 +473,5 @@ def chunks_of(snapshots: dict[str, Snapshot], source_ids: list[str] | None = Non
     ]
 
 
-def load_chunks(corpus: Path, source_ids: list[str] | None = None) -> list[Chunk]:
-    return chunks_of(load_snapshots(corpus), source_ids)
+def load_chunks(target: Any, source_ids: list[str] | None = None) -> list[Chunk]:
+    return chunks_of(load_snapshots(target), source_ids)
